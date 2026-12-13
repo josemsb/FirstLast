@@ -65,11 +65,20 @@ class GameActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.setBackgroundDrawableResource(R.color.window_background)
         FirebaseApp.initializeApp(this)
-        AdMobManager.preload(this)
 
         val onboardingPrefs = OnboardingPreferences(this)
 
         adsUnlocked = onboardingPrefs.onboardingShown
+
+        // El intersticial se descarga solo cuando hay partidos en pantalla: sin partidos
+        // la app no lo muestra y bajarlo gastaría datos del usuario para nada
+        lifecycleScope.launch {
+            gameViewModel.uiState.collect { state ->
+                if (state is GameUiState.Success && state.games.isNotEmpty()) {
+                    AdMobManager.preload(this@GameActivity)
+                }
+            }
+        }
 
         lifecycleScope.launch {
             gameViewModel.showAd.collect {

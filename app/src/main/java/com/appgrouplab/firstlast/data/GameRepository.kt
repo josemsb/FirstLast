@@ -29,6 +29,18 @@ class GameRepository {
 
     private val db = Firebase.firestore
 
+    // Las ligas casi nunca cambian: se leen una vez por sesión de la app y se vuelven
+    // a leer solo si aparece un partido de una liga que no está en memoria (liga nueva)
+    @Volatile private var tournamentsCache: Map<String, DocumentSnapshot>? = null
+
+    private suspend fun fetchTournaments(): Map<String, DocumentSnapshot> =
+        db.collection("tournament").get().await().documents.associateBy { it.id }
+            .also { fresh ->
+                // Sin conexión, Firestore responde desde la caché local: no se guarda
+                // en memoria para volver a intentarlo con el servidor la próxima vez
+                tournamentsCache = fresh.takeIf { m -> m.values.none { it.metadata.isFromCache } }
+            }
+
     /** Partidos desde el inicio de hoy (zona horaria del dispositivo), ordenados por hora. */
     suspend fun getUpcomingMatches(): GameState = try {
         coroutineScope {
@@ -36,8 +48,9 @@ class GameRepository {
                 .atStartOfDay(ZoneId.systemDefault())
                 .toInstant()
 
-            // Torneos (pocos) y partidos en paralelo
-            val tournamentsJob = async { db.collection("tournament").get().await() }
+            // Torneos (de memoria si ya se leyeron) y partidos en paralelo
+            val cached = tournamentsCache
+            val tournamentsJob = async { cached ?: fetchTournaments() }
             val gamesSnap = db.collection("game")
                 .whereGreaterThanOrEqualTo("date", Timestamp(startOfToday.epochSecond, 0))
                 .get()
@@ -55,7 +68,12 @@ class GameRepository {
                 .distinct()
             val teams = fetchTeams(teamIds)
 
-            val tournaments = tournamentsJob.await().documents.associateBy { it.id }
+            var tournaments = tournamentsJob.await()
+            val seasons = gamesSnap.documents.mapNotNull { it.getString("season") }.toSet()
+            if (seasons.any { it !in tournaments }) {
+                Log.d(TAG, "Liga nueva en los partidos: se vuelven a leer los torneos")
+                tournaments = fetchTournaments()
+            }
 
             val games = gamesSnap.documents
                 .mapNotNull { doc ->
