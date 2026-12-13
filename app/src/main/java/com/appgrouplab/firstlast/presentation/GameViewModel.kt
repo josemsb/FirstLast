@@ -8,6 +8,7 @@ import com.appgrouplab.firstlast.data.GameState
 import com.appgrouplab.firstlast.data.NotificationPreferences
 import com.appgrouplab.firstlast.data.NotificationScheduler
 import com.appgrouplab.firstlast.model.Game
+import com.appgrouplab.firstlast.model.TopBottomRule
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -131,12 +132,6 @@ class GameViewModel(
         }
     }
 
-    /** Regla de la app: un equipo del Top 5 contra uno de los 5 últimos de su liga. */
-    private fun isTopVsBottom(game: Game): Boolean {
-        val bottomStart = game.leagueSize - 4
-        if (bottomStart <= 5) return false   // liga demasiado chica: los grupos se solapan
-        val h = game.home.pos
-        val v = game.away.pos
-        return (h in 1..5 && v >= bottomStart) || (v in 1..5 && h >= bottomStart)
-    }
+    private fun isTopVsBottom(game: Game): Boolean =
+        TopBottomRule.matches(game.home.pos, game.away.pos, game.leagueSize, game.topBottomCount)
 }

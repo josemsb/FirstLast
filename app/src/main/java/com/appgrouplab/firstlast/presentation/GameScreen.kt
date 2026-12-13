@@ -323,7 +323,7 @@ private fun EmptyMatchesScreen() {
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Te hemos buscado los partidos del top 5 vs los últimos 5 de cada tabla y hoy no hay.",
+                    text = "Buscamos partidos entre los primeros y los últimos de cada tabla y hoy no hay.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

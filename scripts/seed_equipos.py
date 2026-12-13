@@ -1,13 +1,15 @@
 """
-Crea los equipos de Chile (Liga de Primera) y Uruguay (Liga AUF Uruguaya),
-temporada 2026, en la colección `team`.
+Crea equipos nuevos en la colección `team` (temporada 2026):
+  - Chile (Liga de Primera) y Uruguay (Liga AUF Uruguaya): ligas completas.
+  - Argentina: los que faltaban (Central Córdoba y los ascendidos
+    Gimnasia de Mendoza y Estudiantes de Río Cuarto).
 
 Algunos nombres ya existen como otros equipos (Everton, Liverpool,
 Universidad Católica, Racing), por eso esos IDs llevan un sufijo.
 
 Uso:
-  python scripts/seed_chile_uruguay.py --dry-run
-  python scripts/seed_chile_uruguay.py
+  python scripts/seed_equipos.py --dry-run
+  python scripts/seed_equipos.py
 
 No sobrescribe equipos que ya existan.
 """
@@ -60,6 +62,11 @@ TEAMS = {
         "penarol":                ("Peñarol", "Montevideo"),
         "progreso":               ("Progreso", "Montevideo"),
         "racing_montevideo":      ("Racing Club de Montevideo", "Montevideo"),
+    }),
+    "liga_argentina": ("Argentina", {
+        "central_cordoba":        ("Central Córdoba", "Santiago del Estero"),
+        "gimnasia_mendoza":       ("Gimnasia y Esgrima de Mendoza", "Mendoza"),
+        "estudiantes_rio_cuarto": ("Estudiantes de Río Cuarto", "Río Cuarto"),
     }),
 }
 

@@ -47,8 +47,8 @@ private data class OnboardingPage(
 private val pages = listOf(
     OnboardingPage(
         emoji       = "🏆 vs 🔻",
-        title       = "Top 5 contra Bottom 5",
-        description = "Solo te mostramos los partidos donde los líderes de la tabla se enfrentan a los últimos.\nLos duelos con más tensión, los que más importan."
+        title       = "Los primeros contra los últimos",
+        description = "Solo te mostramos los partidos donde un equipo de la parte alta de la tabla se enfrenta a uno de la parte baja.\nLos duelos con más tensión, los que más importan."
     ),
     OnboardingPage(
         emoji       = "🔔",
