@@ -50,16 +50,16 @@ TEAMS_BY_LEAGUE = {
     "liga_peruana": [
         "adt", "alianza_atletico", "alianza_lima", "alianza_universidad", "atletico_grau",
         "ayacucho_fc", "binacional", "chankas_cyc", "cienciano", "comerciantes_unidos",
-        "cusco_fc", "deportivo_garcilaso", "juan_pablo_ii", "los_chankas", "melgar",
+        "cusco_fc", "deportivo_garcilaso", "juan_pablo_ii", "melgar",
         "sport_boys", "sport_huancayo", "sporting_cristal", "universitario", "utc",
     ],
     "liga_argentina": [
         "aldosivi", "argentinos_juniors", "atletico_tucuman", "banfield", "barracas_central",
         "belgrano", "boca_juniors", "defensa_y_justicia", "deportivo_riestra", "estudiantes",
-        "gimnasia", "gimnasia_esgrima", "godoy_cruz", "huracan", "independiente",
+        "gimnasia_esgrima", "godoy_cruz", "huracan", "independiente",
         "independiente_avellaneda", "instituto", "lanus", "newells_old_boys", "platense",
         "racing_club", "river_plate", "rosario_central", "san_lorenzo", "san_martin_san_juan",
-        "sarmiento", "sarmiento_junin", "talleres", "tigre", "union", "velez_sarsfield",
+        "sarmiento_junin", "talleres", "tigre", "union", "velez_sarsfield",
     ],
     "liga_brasilera": [
         "atletico_mineiro", "atletico_paranaense", "bahia", "botafogo", "bragantino", "ceara",
@@ -103,7 +103,7 @@ TEAMS_BY_LEAGUE = {
         "parma", "pisa", "roma", "salernitana", "sassuolo", "spezia", "torino", "udinese",
     ],
     "ligue_1": [
-        "angers", "auxerre", "brest", "clermont", "le_havre", "lens", "lille", "lorient", "lyon",
+        "angers", "auxerre", "clermont", "le_havre", "lens", "lille", "lorient", "lyon",
         "marseille", "metz", "monaco", "nantes", "nice", "paris_fc", "paris_saint_germain",
         "reims", "rennes", "stade_brestois", "strasbourg", "toulouse",
     ],
@@ -123,14 +123,6 @@ STADIUM_FIXES = {
 
 # Ciudades mal escritas (venían en el campo 'country')
 CITY_FIXES = {"Ejche": "Elche", "Mallorca": "Palma"}
-
-# Equipos que parecen duplicados: solo se informan, no se tocan
-POSSIBLE_DUPLICATES = [
-    ("chankas_cyc", "los_chankas"),
-    ("brest", "stade_brestois"),
-    ("sarmiento", "sarmiento_junin"),
-    ("gimnasia", "gimnasia_esgrima"),
-]
 
 
 def main():
@@ -196,10 +188,6 @@ def main():
         n = sum(1 for t, d in teams.items() if (league_of.get(t) or d.get("tournament")) == lid)
         flag = "" if n >= LEAGUE_SIZES[lid] else "  ← faltan equipos"
         print(f"  {lid:18} {n:3} / {LEAGUE_SIZES[lid]}{flag}")
-
-    print("\nPosibles duplicados (no se tocan):")
-    for a, b in POSSIBLE_DUPLICATES:
-        print(f"  {a} ({teams.get(a, {}).get('name')}) ↔ {b} ({teams.get(b, {}).get('name')})")
 
     if args.dry_run:
         print("\n(dry-run: no se escribió nada)")
