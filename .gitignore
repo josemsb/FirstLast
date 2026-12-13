@@ -29,3 +29,7 @@ out/
 
 # Firebase credentials — nunca subir al repo
 scripts/serviceAccount.json
+
+# Generados por scripts/actualizar_partidos.py
+scripts/ultimo_reporte.json
+scripts/tablas_manuales/
