@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="window_background">#FF121212</color>
+    <color name="ad_background">#FF1E1F1E</color>
+    <color name="ad_headline">#FFE3E3E3</color>
+    <color name="ad_body">#FFB0B0B0</color>
+</resources>

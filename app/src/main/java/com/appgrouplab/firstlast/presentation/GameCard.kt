@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.appgrouplab.firstlast.ui.theme.LocalFirstLastColors
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -26,11 +27,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appgrouplab.firstlast.model.Game
 import com.appgrouplab.firstlast.model.TeamEntry
-import com.appgrouplab.firstlast.ui.theme.BottomTeamContainer
-import com.appgrouplab.firstlast.ui.theme.BottomTeamContent
-import com.appgrouplab.firstlast.ui.theme.GreenFistLast
-import com.appgrouplab.firstlast.ui.theme.TopTeamContainer
-import com.appgrouplab.firstlast.ui.theme.TopTeamContent
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -67,7 +63,7 @@ fun GameCard(game: Game, modifier: Modifier = Modifier) {
                     text = time,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = GreenFistLast
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
 
@@ -113,7 +109,7 @@ private fun TeamColumn(team: TeamEntry, topBottomCount: Int, modifier: Modifier 
 @Composable
 private fun PositionBadge(position: Int, isTop: Boolean) {
     val (container, content) =
-        if (isTop) TopTeamContainer to TopTeamContent else BottomTeamContainer to BottomTeamContent
+        if (isTop) LocalFirstLastColors.current.topContainer to LocalFirstLastColors.current.topContent else LocalFirstLastColors.current.bottomContainer to LocalFirstLastColors.current.bottomContent
     val description = if (isTop) "Puesto $position, parte alta de la tabla"
                       else "Puesto $position, parte baja de la tabla"
     Text(
