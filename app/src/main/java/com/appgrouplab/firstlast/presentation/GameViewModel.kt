@@ -1,7 +1,6 @@
 package com.appgrouplab.firstlast.presentation
 
 import android.app.Application
-import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.appgrouplab.firstlast.data.GameRepository
@@ -9,9 +8,9 @@ import com.appgrouplab.firstlast.data.GameState
 import com.appgrouplab.firstlast.data.NotificationPreferences
 import com.appgrouplab.firstlast.data.NotificationScheduler
 import com.appgrouplab.firstlast.model.Game
-import com.appgrouplab.firstlast.model.League
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,11 +19,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.ZoneOffset
 
 class GameViewModel(
     application: Application,
@@ -33,11 +27,12 @@ class GameViewModel(
 ) : AndroidViewModel(application) {
 
     private companion object {
-        const val TAG = "GameViewModel"
         const val AD_EVERY_N_REFRESHES = 3
+        const val MIN_SPLASH_MS = 3_000L
+        const val FIRST_AD_DELAY_MS = 3_000L
     }
 
-    private val notificationScheduler  = NotificationScheduler(application)
+    private val notificationScheduler   = NotificationScheduler(application)
     private val notificationPreferences = NotificationPreferences(application)
 
     private val _notificationsEnabled = MutableStateFlow(notificationPreferences.notificationsEnabled)
@@ -56,121 +51,84 @@ class GameViewModel(
     val showAd: SharedFlow<Unit> = _showAd.asSharedFlow()
 
     private var allGames: List<Game> = emptyList()
-    private var allLeagues: List<League> = emptyList()
     private var isFirstLoad = true
     private var refreshCount = 0
+    private var loadJob: Job? = null
 
-    init { loadTodayMatches() }
+    init { load(isRefresh = false) }
 
-    fun retry() {
-        _selectedLeague.value = null
-        loadTodayMatches()
+    fun retry() = load(isRefresh = false)
+
+    fun refresh() = load(isRefresh = true)
+
+    fun setLeagueFilter(leagueKey: String?) {
+        _selectedLeague.value = leagueKey
+        publishGames()
     }
 
     fun toggleNotifications(enabled: Boolean) {
         notificationPreferences.notificationsEnabled = enabled
         _notificationsEnabled.value = enabled
-        if (enabled) {
-            notificationScheduler.scheduleAll(allGames)
-        } else {
-            notificationScheduler.cancelAll()
-        }
+        if (enabled) notificationScheduler.scheduleAll(allGames) else notificationScheduler.cancelAll()
     }
 
-    fun refresh() {
-        viewModelScope.launch(dispatcher) {
-            _isRefreshing.value = true
-            repository.getTodayMatches().collect { state ->
-                if (state !is GameState.Loading) {
-                    when (state) {
-                        is GameState.Success -> {
-                            allGames   = sortAndFilter(state.games)
-                            allLeagues = state.leagues
-                            if (notificationPreferences.notificationsEnabled)
-                                notificationScheduler.scheduleAll(allGames)
-                            _uiState.value = GameUiState.Success(allGames, allLeagues)
-                        }
-                        is GameState.Error -> _uiState.value = GameUiState.Error(state.message)
-                        else -> {}
-                    }
-                    _isRefreshing.value = false
-                    refreshCount++
-                    if (refreshCount % AD_EVERY_N_REFRESHES == 0 && allGames.isNotEmpty()) {
-                        _showAd.tryEmit(Unit)
-                    }
-                }
+    private fun load(isRefresh: Boolean) {
+        if (loadJob?.isActive == true) return   // evita cargas simultáneas
+        loadJob = viewModelScope.launch(dispatcher) {
+            if (isRefresh) _isRefreshing.value = true else _uiState.value = GameUiState.Loading
+            val startedAt = System.currentTimeMillis()
+
+            val state = repository.getUpcomingMatches()
+
+            // La pantalla de carga se muestra un mínimo de tiempo (solo en la carga inicial)
+            if (!isRefresh) {
+                val remaining = MIN_SPLASH_MS - (System.currentTimeMillis() - startedAt)
+                if (remaining > 0) delay(remaining)
             }
-        }
-    }
 
-    fun setLeagueFilter(leagueKey: String?) {
-        _selectedLeague.value = leagueKey
-        applyFilter()
-    }
-
-    private fun loadTodayMatches() {
-        viewModelScope.launch(dispatcher) {
-            _uiState.value = GameUiState.Loading
-            val timerJob = launch { delay(3_000) }
-
-            var result: GameUiState = GameUiState.Loading
-            repository.getTodayMatches().collect { state ->
-                if (state !is GameState.Loading) {
-                    result = when (state) {
-                        is GameState.Success -> {
-                            allGames   = sortAndFilter(state.games)
-                            allLeagues = state.leagues
-                            if (notificationPreferences.notificationsEnabled)
-                                notificationScheduler.scheduleAll(allGames)
-                            GameUiState.Success(allGames, allLeagues)
-                        }
-                        is GameState.Error -> GameUiState.Error(state.message)
-                        else -> GameUiState.Loading
+            when (state) {
+                is GameState.Success -> {
+                    allGames = state.games.filter(::isTopVsBottom)
+                    if (notificationPreferences.notificationsEnabled) {
+                        notificationScheduler.scheduleAll(allGames)
+                    }
+                    publishGames()
+                }
+                is GameState.Error -> {
+                    // Si ya había partidos en pantalla, un refresco fallido no los borra
+                    if (!isRefresh || _uiState.value !is GameUiState.Success) {
+                        _uiState.value = GameUiState.Error(state.error)
                     }
                 }
             }
-
-            timerJob.join()
-            _uiState.value = result
-
-            if (isFirstLoad && result is GameUiState.Success && allGames.isNotEmpty()) {
-                isFirstLoad = false
-                delay(3_000)
-                _showAd.tryEmit(Unit)
-            } else if (isFirstLoad) {
-                isFirstLoad = false
-            }
+            _isRefreshing.value = false
+            maybeShowAd(isRefresh, state is GameState.Success)
         }
     }
 
-    private fun applyFilter() {
-        val key = _selectedLeague.value
-        val filtered = if (key == null) allGames else allGames.filter { it.league.key == key }
-        _uiState.value = GameUiState.Success(filtered, allLeagues)
+    /** Publica la lista respetando la liga seleccionada. */
+    private fun publishGames() {
+        val leagues = allGames.map { it.league }.distinctBy { it.key }
+        // Si la liga elegida ya no tiene partidos, se vuelve a "Todas"
+        val key = _selectedLeague.value?.takeIf { k -> leagues.any { it.key == k } }
+        _selectedLeague.value = key
+        val visible = if (key == null) allGames else allGames.filter { it.league.key == key }
+        _uiState.value = GameUiState.Success(visible, leagues)
     }
 
-    private fun sortAndFilter(games: List<Game>): List<Game> {
-        // Inicio del día de hoy en la zona horaria del dispositivo
-        val startOfToday = LocalDate.now(ZoneId.systemDefault())
-            .atStartOfDay(ZoneId.systemDefault())
-            .toInstant()
-
-        val filtered = games.filter(::isTopVsBottom)
-
-        val upcoming = filtered.filter { game ->
-            try {
-                val instant = try {
-                    Instant.parse(game.dateTimeIso)
-                } catch (_: Exception) {
-                    LocalDateTime.parse(game.dateTimeIso).toInstant(ZoneOffset.UTC)
-                }
-                !instant.isBefore(startOfToday)
-            } catch (_: Exception) { false }
+    private suspend fun maybeShowAd(isRefresh: Boolean, success: Boolean) {
+        if (!success || allGames.isEmpty()) {
+            isFirstLoad = false
+            return
         }
-
-        Log.d(TAG, "sortAndFilter: ${upcoming.size} partidos desde hoy en adelante")
-
-        return upcoming.sortedBy { it.dateTimeIso }
+        if (isRefresh) {
+            refreshCount++
+            if (refreshCount % AD_EVERY_N_REFRESHES == 0) _showAd.tryEmit(Unit)
+        } else if (isFirstLoad) {
+            isFirstLoad = false
+            delay(FIRST_AD_DELAY_MS)
+            _showAd.tryEmit(Unit)
+        }
     }
 
     /** Regla de la app: un equipo del Top 5 contra uno de los 5 últimos de su liga. */

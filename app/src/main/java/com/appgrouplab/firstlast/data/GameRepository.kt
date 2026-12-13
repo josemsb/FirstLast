@@ -5,97 +5,128 @@ import com.appgrouplab.firstlast.model.Game
 import com.appgrouplab.firstlast.model.League
 import com.appgrouplab.firstlast.model.TeamEntry
 import com.google.firebase.Firebase
-import com.google.firebase.firestore.firestore
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.tasks.await
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.firestore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.tasks.await
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 
 class GameRepository {
 
     private companion object {
         const val TAG = "GameRepository"
         const val DEFAULT_LEAGUE_SIZE = 20
+        const val WHERE_IN_LIMIT = 30   // máximo de valores por consulta whereIn
     }
 
     private val db = Firebase.firestore
 
-    fun getTodayMatches(): Flow<GameState> = flow {
-        emit(GameState.Loading)
-        try {
-            // Cargar equipos y torneos en paralelo
-            val teamsSnap       = db.collection("team").get().await()
-            val tournamentsSnap = db.collection("tournament").get().await()
-
-            val teams       = teamsSnap.documents.associate { it.id to (it.getString("name") ?: it.id) }
-            val tournaments = tournamentsSnap.documents.associate { it.id to (it.getString("name") ?: it.id) }
-            val leagueSizes = tournamentsSnap.documents.mapNotNull { doc ->
-                doc.getLong("size")?.toInt()?.let { doc.id to it }
-            }.toMap()
-
-            // Inicio del día de hoy en la zona horaria del dispositivo
+    /** Partidos desde el inicio de hoy (zona horaria del dispositivo), ordenados por hora. */
+    suspend fun getUpcomingMatches(): GameState = try {
+        coroutineScope {
             val startOfToday = LocalDate.now(ZoneId.systemDefault())
                 .atStartOfDay(ZoneId.systemDefault())
                 .toInstant()
 
+            // Torneos (pocos) y partidos en paralelo
+            val tournamentsJob = async { db.collection("tournament").get().await() }
             val gamesSnap = db.collection("game")
                 .whereGreaterThanOrEqualTo("date", Timestamp(startOfToday.epochSecond, 0))
                 .get()
                 .await()
 
-            val allLeagues = tournamentsSnap.documents.map { doc ->
-                League(name = doc.getString("name") ?: doc.id, key = doc.id)
+            // Sin conexión y sin nada en caché: es un error, no "no hay partidos"
+            if (gamesSnap.metadata.isFromCache && gamesSnap.isEmpty) {
+                tournamentsJob.cancel()
+                return@coroutineScope GameState.Error(GameError.NO_CONNECTION)
             }
 
-            val games = gamesSnap.documents.mapNotNull { doc ->
-                try {
-                    val season       = doc.getString("season")       ?: return@mapNotNull null
-                    val homeTeam     = doc.getString("homeTeam")     ?: return@mapNotNull null
-                    val visitingTeam = doc.getString("visitingTeam") ?: return@mapNotNull null
-                    val homePos      = doc.getLong("homePosition")?.toInt()     ?: return@mapNotNull null
-                    val awayPos      = doc.getLong("visitingPosition")?.toInt() ?: return@mapNotNull null
-                    val timestamp    = doc.getTimestamp("date")      ?: return@mapNotNull null
-                    // Tamaño de la liga: el que guardó el agente, luego el del torneo, si no 20
-                    val leagueSize   = doc.getLong("leagueSize")?.toInt()
-                        ?: leagueSizes[season]
-                        ?: DEFAULT_LEAGUE_SIZE
+            // Solo los equipos que juegan, no la colección completa
+            val teamIds = gamesSnap.documents
+                .flatMap { listOfNotNull(it.getString("homeTeam"), it.getString("visitingTeam")) }
+                .distinct()
+            val teams = fetchTeamNames(teamIds)
 
-                    val leagueName = tournaments[season]  ?: season
-                    val homeName   = teams[homeTeam]      ?: homeTeam
-                    val awayName   = teams[visitingTeam]  ?: visitingTeam
+            val tournaments = tournamentsJob.await().documents.associateBy { it.id }
 
-                    val dateIso = timestamp.toDate().toInstant()
-                        .atZone(ZoneOffset.UTC)
-                        .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+            val games = gamesSnap.documents
+                .mapNotNull { it.toGame(teams, tournaments) }
+                .sortedBy { it.kickoff }
 
-                    Game(
-                        league      = League(name = leagueName, key = season),
-                        home        = TeamEntry(name = homeName, key = homeTeam, pos = homePos),
-                        away        = TeamEntry(name = awayName, key = visitingTeam, pos = awayPos),
-                        dateTimeIso = dateIso,
-                        leagueSize  = leagueSize
-                    )
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error al mapear documento ${doc.id}: ${e.message}")
-                    null
+            Log.d(TAG, "Partidos cargados: ${games.size} (caché: ${gamesSnap.metadata.isFromCache})")
+            GameState.Success(games)
+        }
+    } catch (e: FirebaseFirestoreException) {
+        Log.e(TAG, "Error de Firestore: ${e.code}", e)
+        GameState.Error(
+            if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) GameError.NO_CONNECTION
+            else GameError.SERVER
+        )
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        Log.e(TAG, "Error al cargar partidos", e)
+        GameState.Error(GameError.SERVER)
+    }
+
+    private suspend fun fetchTeamNames(ids: List<String>): Map<String, String> = coroutineScope {
+        ids.chunked(WHERE_IN_LIMIT)
+            .map { chunk ->
+                async {
+                    db.collection("team")
+                        .whereIn(FieldPath.documentId(), chunk)
+                        .get()
+                        .await()
+                        .documents
                 }
             }
+            .awaitAll()
+            .flatten()
+            .associate { it.id to (it.getString("name") ?: it.id) }
+    }
 
-            Log.d(TAG, "Partidos cargados de Firestore: ${games.size}")
-            emit(GameState.Success(games, allLeagues))
-        } catch (e: Exception) {
-            Log.e(TAG, "Error al consultar Firestore: ${e.message}")
-            emit(GameState.Error(e.message ?: "Error al cargar partidos"))
-        }
+    private fun DocumentSnapshot.toGame(
+        teams: Map<String, String>,
+        tournaments: Map<String, DocumentSnapshot>
+    ): Game? {
+        val season       = getString("season")                    ?: return skip("season")
+        val homeTeam     = getString("homeTeam")                  ?: return skip("homeTeam")
+        val visitingTeam = getString("visitingTeam")              ?: return skip("visitingTeam")
+        val homePos      = getLong("homePosition")?.toInt()       ?: return skip("homePosition")
+        val awayPos      = getLong("visitingPosition")?.toInt()   ?: return skip("visitingPosition")
+        val timestamp    = getTimestamp("date")                   ?: return skip("date")
+
+        val tournament = tournaments[season]
+        // Tamaño de la liga: el que guardó el agente, luego el del torneo, si no 20
+        val leagueSize = getLong("leagueSize")?.toInt()
+            ?: tournament?.getLong("size")?.toInt()
+            ?: DEFAULT_LEAGUE_SIZE
+
+        return Game(
+            id         = id,
+            league     = League(name = tournament?.getString("name") ?: season, key = season),
+            home       = TeamEntry(name = teams[homeTeam] ?: homeTeam, key = homeTeam, pos = homePos),
+            away       = TeamEntry(name = teams[visitingTeam] ?: visitingTeam, key = visitingTeam, pos = awayPos),
+            kickoff    = Instant.ofEpochSecond(timestamp.seconds, timestamp.nanoseconds.toLong()),
+            leagueSize = leagueSize
+        )
+    }
+
+    private fun DocumentSnapshot.skip(field: String): Game? {
+        Log.w(TAG, "Partido $id omitido: falta o es inválido '$field'")
+        return null
     }
 }
 
+enum class GameError { NO_CONNECTION, SERVER }
+
 sealed class GameState {
-    object Loading : GameState()
-    data class Success(val games: List<Game>, val leagues: List<com.appgrouplab.firstlast.model.League>) : GameState()
-    data class Error(val message: String) : GameState()
+    data class Success(val games: List<Game>) : GameState()
+    data class Error(val error: GameError) : GameState()
 }

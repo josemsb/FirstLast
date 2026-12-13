@@ -6,7 +6,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.appgrouplab.firstlast.model.Game
-import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 class NotificationScheduler(private val context: Context) {
@@ -25,14 +24,7 @@ class NotificationScheduler(private val context: Context) {
 
         games.forEach { game ->
             try {
-                val matchInstant = try {
-                    Instant.parse(game.dateTimeIso)
-                } catch (_: Exception) {
-                    java.time.LocalDateTime.parse(game.dateTimeIso)
-                        .toInstant(java.time.ZoneOffset.UTC)
-                }
-
-                val delayMs = matchInstant.toEpochMilli() - System.currentTimeMillis() - ONE_HOUR_MS
+                val delayMs = game.kickoff.toEpochMilli() - System.currentTimeMillis() - ONE_HOUR_MS
                 if (delayMs <= 0) return@forEach
 
                 val request = OneTimeWorkRequestBuilder<MatchNotificationWorker>()
@@ -46,7 +38,7 @@ class NotificationScheduler(private val context: Context) {
                     .build()
 
                 WorkManager.getInstance(context).enqueueUniqueWork(
-                    "${game.home.key}_${game.away.key}",
+                    "match_${game.id}",
                     ExistingWorkPolicy.REPLACE,
                     request
                 )

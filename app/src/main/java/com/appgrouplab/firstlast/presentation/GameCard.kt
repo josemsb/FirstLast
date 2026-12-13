@@ -13,6 +13,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -22,12 +23,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.appgrouplab.firstlast.model.Game
 import com.appgrouplab.firstlast.ui.theme.GreenFistLast
-import java.time.Instant
-import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val DATE_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("EEEE, dd MMM HH:mm", Locale.forLanguageTag("es-ES"))
 
 @Composable
 fun GameCard(game: Game) {
@@ -45,16 +46,8 @@ fun GameCard(game: Game) {
         game.away.key, "drawable", context.packageName
     )
 
-    val formattedDate = try {
-        val instant = try {
-            Instant.parse(game.dateTimeIso)
-        } catch (_: Exception) {
-            LocalDateTime.parse(game.dateTimeIso).toInstant(ZoneOffset.UTC)
-        }
-        instant.atZone(ZoneId.systemDefault())
-            .format(DateTimeFormatter.ofPattern("EEEE, dd MMM HH:mm", Locale("es", "ES")))
-    } catch (_: Exception) {
-        game.dateTimeIso
+    val formattedDate = remember(game.kickoff) {
+        game.kickoff.atZone(ZoneId.systemDefault()).format(DATE_FORMAT)
     }
 
     Column(

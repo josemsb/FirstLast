@@ -20,16 +20,6 @@
     <fields>;
 }
 
-# ─── kotlinx.serialization ────────────────────────────────────────────────────
--keep class **$$serializer { *; }
--keepclassmembers class kotlinx.serialization.** { *; }
--keepclassmembers @kotlinx.serialization.Serializable class * {
-    static ** Companion;
-    static ** INSTANCE;
-    kotlinx.serialization.KSerializer serializer(...);
-}
-
-# ─── App model & data classes (Firestore field mapping) ───────────────────────
 -keep class com.appgrouplab.firstlast.model.** { *; }
 -keep class com.appgrouplab.firstlast.data.** { *; }
 -keepclassmembers class com.appgrouplab.firstlast.** {
