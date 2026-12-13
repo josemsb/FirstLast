@@ -13,11 +13,13 @@ data class Game(
 
 data class League(
     val name: String = "",
-    val key: String = ""
+    val key: String = "",
+    val logoUrl: String? = null
 )
 
 data class TeamEntry(
     val name: String = "",
     val key: String = "",
-    val pos: Int = 0
+    val pos: Int = 0,
+    val logoUrl: String? = null
 )

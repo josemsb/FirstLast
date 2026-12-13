@@ -1,6 +1,5 @@
 package com.appgrouplab.firstlast.presentation
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,9 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.appgrouplab.firstlast.model.Game
@@ -32,20 +28,6 @@ private val DATE_FORMAT: DateTimeFormatter =
 
 @Composable
 fun GameCard(game: Game) {
-    val context = LocalContext.current
-
-    // Logo de liga: busca drawable por key (ej: "premier_league")
-    val leagueResId = context.resources.getIdentifier(
-        game.league.key, "drawable", context.packageName
-    )
-    // Logos de equipos: busca drawable por key (ej: "manchester_city")
-    val homeResId = context.resources.getIdentifier(
-        game.home.key, "drawable", context.packageName
-    )
-    val awayResId = context.resources.getIdentifier(
-        game.away.key, "drawable", context.packageName
-    )
-
     val formattedDate = remember(game.kickoff) {
         game.kickoff.atZone(ZoneId.systemDefault()).format(DATE_FORMAT)
     }
@@ -72,13 +54,8 @@ fun GameCard(game: Game) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.size(8.dp))
-                if (leagueResId != 0) {
-                    Image(
-                        painter = painterResource(id = leagueResId),
-                        contentDescription = game.league.name,
-                        modifier = Modifier.size(20.dp),
-                        contentScale = ContentScale.Crop
-                    )
+                if (game.league.logoUrl != null) {
+                    TeamLogo(url = game.league.logoUrl, name = game.league.name, size = 20.dp)
                 }
             }
         }
@@ -91,7 +68,7 @@ fun GameCard(game: Game) {
                 modifier = Modifier.weight(1f),
                 teamName = game.home.name,
                 position = game.home.pos,
-                imageResId = homeResId
+                logoUrl = game.home.logoUrl
             )
             Text(
                 text = "vs",
@@ -104,7 +81,7 @@ fun GameCard(game: Game) {
                 modifier = Modifier.weight(1f),
                 teamName = game.away.name,
                 position = game.away.pos,
-                imageResId = awayResId
+                logoUrl = game.away.logoUrl
             )
         }
     }

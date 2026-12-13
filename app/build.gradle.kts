@@ -83,6 +83,8 @@ dependencies {
 
     implementation(libs.workmanager)
     implementation(libs.play.services.ads)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
