@@ -4,7 +4,7 @@ Actualización diaria de FirstLast, sin IA. Se guía por las fechas (jornadas).
 Para cada liga lee de ESPN (JSON público) el calendario y los partidos de los
 próximos días, y los agrupa en fechas: partidos seguidos sin días libres entre
 medio y sin que un equipo juegue dos veces. Cuando la próxima fecha empieza en
-2 días o menos y todavía no se publicó:
+3 días o menos y todavía no se publicó:
 
   1. toma la tabla (la del cierre de la fecha anterior: entre fechas no se juega),
   2. aplica la regla "primeros contra últimos" (25 %, igual que la app) a todos
@@ -27,7 +27,7 @@ Uso:
   python scripts/actualizar_partidos.py --prueba         # solo muestra, no escribe
   python scripts/actualizar_partidos.py --liga liga_peruana        # solo esa liga
   python scripts/actualizar_partidos.py --equipos liga_argentina   # lista "id: nombre"
-  python scripts/actualizar_partidos.py --anticipacion 3 # publicar 3 días antes (por defecto 2)
+  python scripts/actualizar_partidos.py --anticipacion 2 # publicar 2 días antes (por defecto 3)
 Salida: texto legible y scripts/ultimo_reporte.json.
 """
 
@@ -250,7 +250,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--prueba", action="store_true", help="no escribe en Firestore")
-    ap.add_argument("--anticipacion", type=int, default=2, help="días antes del inicio de la fecha para publicarla")
+    ap.add_argument("--anticipacion", type=int, default=3, help="días antes del inicio de la fecha para publicarla")
     ap.add_argument("--liga", action="append", help="procesar solo esta liga (repetible)")
     ap.add_argument("--equipos", metavar="LIGA", help="lista los IDs de equipo de una liga y sale")
     args = ap.parse_args()
