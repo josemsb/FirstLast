@@ -117,7 +117,7 @@ class GameViewModel(
         _uiState.value = GameUiState.Success(visible, leagues)
     }
 
-    private suspend fun maybeShowAd(isRefresh: Boolean, success: Boolean) {
+    private fun maybeShowAd(isRefresh: Boolean, success: Boolean) {
         if (!success || allGames.isEmpty()) {
             isFirstLoad = false
             return
@@ -127,8 +127,12 @@ class GameViewModel(
             if (refreshCount % AD_EVERY_N_REFRESHES == 0) _showAd.tryEmit(Unit)
         } else if (isFirstLoad) {
             isFirstLoad = false
-            delay(FIRST_AD_DELAY_MS)
-            _showAd.tryEmit(Unit)
+            // En una corrutina aparte: así la carga termina ya y un refresco
+            // durante la espera no queda descartado por la guarda de loadJob
+            viewModelScope.launch {
+                delay(FIRST_AD_DELAY_MS)
+                _showAd.tryEmit(Unit)
+            }
         }
     }
 

@@ -58,7 +58,13 @@ class GameRepository {
             val tournaments = tournamentsJob.await().documents.associateBy { it.id }
 
             val games = gamesSnap.documents
-                .mapNotNull { it.toGame(teams, tournaments) }
+                .mapNotNull { doc ->
+                    // Un documento mal formado (p. ej. una posición guardada como texto)
+                    // se omite; no debe tumbar la carga de todos los partidos
+                    runCatching { doc.toGame(teams, tournaments) }
+                        .onFailure { Log.w(TAG, "Partido ${doc.id} omitido: ${it.message}") }
+                        .getOrNull()
+                }
                 .sortedBy { it.kickoff }
 
             Log.d(TAG, "Partidos cargados: ${games.size} (caché: ${gamesSnap.metadata.isFromCache})")
