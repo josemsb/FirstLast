@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +73,7 @@ fun GameScreen(viewModel: GameViewModel) {
     val isRefreshing        by viewModel.isRefreshing.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
     var showSettings        by remember { mutableStateOf(false) }
+    val headerCollapse      = rememberHeaderCollapseState()
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -80,8 +83,12 @@ fun GameScreen(viewModel: GameViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
+                .nestedScroll(headerCollapse)
         ) {
-            DashboardTopSection(onSettingsClick = { showSettings = true })
+            DashboardTopSection(
+                collapseFraction = headerCollapse.fraction,
+                onSettingsClick  = { showSettings = true }
+            )
             if (showSettings) {
                 SettingsDialog(
                     notificationsEnabled  = notificationsEnabled,
@@ -291,43 +298,40 @@ private fun LoadingScreen() {
 
 @Composable
 private fun EmptyMatchesScreen() {
+    // Desplazable: así funciona "deslizar para refrescar" y el anuncio
+    // no aprieta el mensaje en pantallas chicas
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = Alignment.Center
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.padding(start = 36.dp, end = 36.dp, top = 32.dp, bottom = 24.dp)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                modifier = Modifier.padding(horizontal = 36.dp)
-            ) {
-                Text(text = "😴", fontSize = 56.sp)
-                Text(
-                    text = "Sin partidos hoy",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = GreenFistLast,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "Buscamos partidos entre los primeros y los últimos de cada tabla y hoy no hay.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "↓ Desliza hacia abajo para volver a buscar",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    textAlign = TextAlign.Center
-                )
-            }
+            Text(text = "😴", fontSize = 56.sp)
+            Text(
+                text = "Sin partidos hoy",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = GreenFistLast,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Buscamos partidos entre los primeros y los últimos de cada tabla y hoy no hay.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "↓ Desliza hacia abajo para volver a buscar",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                textAlign = TextAlign.Center
+            )
         }
         NativeAdCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }

@@ -16,3 +16,6 @@ val TopTeamContainer    = Color(0xFFDCF2DF)
 val TopTeamContent      = Color(0xFF0A6016)
 val BottomTeamContainer = Color(0xFFFBE0DE)
 val BottomTeamContent   = Color(0xFFB3261E)
+
+// Verde de la cabecera
+val HeaderGreen = Color(0xFF1E8E3E)
