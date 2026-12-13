@@ -11,3 +11,8 @@ val PurpleGrey40 = Color(0xFF625b71)
 val Pink40 = Color(0xFF7D5260)
 
 val GreenFistLast = Color(0xFF0A6016)
+// Etiquetas de puesto: parte alta (verde) y parte baja (rojo) de la tabla
+val TopTeamContainer    = Color(0xFFDCF2DF)
+val TopTeamContent      = Color(0xFF0A6016)
+val BottomTeamContainer = Color(0xFFFBE0DE)
+val BottomTeamContent   = Color(0xFFB3261E)
