@@ -63,6 +63,11 @@ def match_key(ai_name: str, valid_keys: set) -> str | None:
     if norm in valid_keys:
         return norm
 
+    # Abreviaturas frecuentes: "U. de Chile" → universidad_de_chile
+    norm = re.sub(r"(^|_)u(?=_|$)", r"\1universidad", norm)
+    if norm in valid_keys:
+        return norm
+
     for k in valid_keys:
         if normalize(k) == norm:
             return k
