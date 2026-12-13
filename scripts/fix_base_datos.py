@@ -5,6 +5,7 @@ Completa y corrige los datos de Firestore (temporada 2026):
   team.tournament      → ID de la liga a la que pertenece el equipo
   team.country         → país de su liga (antes había ciudades o vacío;
                          si era una ciudad, pasa a team.city)
+  tournament.standingsHint → qué tabla debe pedir el agente (Argentina: anual)
   team.stadim          → se elimina (campo mal escrito) y se corrigen
                          estadios equivocados
 
@@ -42,6 +43,11 @@ LEAGUE_SIZES = {
     "ligue_1":          18,
     "premier_league":   20,
     "serie_a":          20,
+}
+
+# Indicación para el agente sobre qué tabla usar
+STANDINGS_HINTS = {
+    "liga_argentina": "la TABLA ANUAL de los 30 equipos (no la tabla de una zona)",
 }
 
 # Liga de cada equipo. Incluye equipos que hoy juegan en segunda
@@ -145,8 +151,13 @@ def main():
     changes = []   # (ref, update)
 
     for lid, data in tournaments.items():
+        update = {}
         if data.get("size") != LEAGUE_SIZES[lid]:
-            changes.append((db.collection("tournament").document(lid), {"size": LEAGUE_SIZES[lid]}))
+            update["size"] = LEAGUE_SIZES[lid]
+        if lid in STANDINGS_HINTS and data.get("standingsHint") != STANDINGS_HINTS[lid]:
+            update["standingsHint"] = STANDINGS_HINTS[lid]
+        if update:
+            changes.append((db.collection("tournament").document(lid), update))
 
     unassigned = []
     for tid, data in teams.items():

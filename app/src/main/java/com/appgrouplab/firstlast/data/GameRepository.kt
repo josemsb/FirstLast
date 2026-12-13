@@ -4,6 +4,7 @@ import android.util.Log
 import com.appgrouplab.firstlast.model.Game
 import com.appgrouplab.firstlast.model.League
 import com.appgrouplab.firstlast.model.TeamEntry
+import com.appgrouplab.firstlast.model.TopBottomRule
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
@@ -107,6 +108,12 @@ class GameRepository {
         val leagueSize = getLong("leagueSize")?.toInt()
             ?: tournament?.getLong("size")?.toInt()
             ?: DEFAULT_LEAGUE_SIZE
+        // Primeros/últimos: el del partido, luego el de la liga, si no el 25 % de la tabla
+        val topBottomCount = TopBottomRule.count(
+            leagueSize,
+            override = getLong("topBottomCount")?.toInt()
+                ?: tournament?.getLong("topBottomCount")?.toInt()
+        )
 
         return Game(
             id         = id,
@@ -118,7 +125,8 @@ class GameRepository {
             home       = teams.entry(homeTeam, homePos),
             away       = teams.entry(visitingTeam, awayPos),
             kickoff    = Instant.ofEpochSecond(timestamp.seconds, timestamp.nanoseconds.toLong()),
-            leagueSize = leagueSize
+            leagueSize = leagueSize,
+            topBottomCount = topBottomCount
         )
     }
 

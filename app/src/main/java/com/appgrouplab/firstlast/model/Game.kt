@@ -8,7 +8,9 @@ data class Game(
     val home: TeamEntry = TeamEntry(),
     val away: TeamEntry = TeamEntry(),
     val kickoff: Instant = Instant.EPOCH,
-    val leagueSize: Int = 20
+    val leagueSize: Int = 20,
+    /** Cuántos equipos cuentan como primeros y como últimos en esta liga. */
+    val topBottomCount: Int = 5
 )
 
 data class League(

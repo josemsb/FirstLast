@@ -1,11 +1,13 @@
 """
 Daily match filler.
 Lee ligas de Firestore "tournament" y equipos de "team".
-Por cada liga: 2 prompts a Gemini → standings → partidos Top5 vs Bottom5.
+Por cada liga: 2 prompts a Gemini → standings → partidos primeros vs últimos
+(el 25 % de la tabla, o el número fijado en tournament.topBottomCount).
 Escribe resultados en Firestore "game".
 """
 
 import json
+import math
 import os
 import re
 import unicodedata
@@ -20,6 +22,15 @@ from google.genai import types
 # ── Config ──────────────────────────────────────────────────────────────────
 
 MODEL = "gemini-2.5-flash"
+
+# Primeros/últimos = 25 % de la tabla, redondeado hacia arriba.
+# Misma fórmula que la app (model/TopBottomRule.kt).
+TOP_BOTTOM_SHARE = 0.25
+
+def top_bottom_count(league_size: int, override=None) -> int:
+    if isinstance(override, int) and override > 0:
+        return override
+    return math.ceil(league_size * TOP_BOTTOM_SHARE)
 
 # ── Firebase ─────────────────────────────────────────────────────────────────
 
@@ -109,7 +120,7 @@ STANDINGS_PROMPT = """
 Eres un extractor de datos deportivos. Fecha hoy: {today}.
 
 Busca en sofascore.com o flashscore.com la tabla de posiciones ACTUAL
-de {league_name} (temporada en curso).
+de {league_name} (temporada en curso).{hint}
 
 REGLAS:
 - Usa SOLO fuentes fechadas en los últimos 7 días
@@ -127,8 +138,10 @@ Devuelve SOLO este JSON sin texto adicional:
 }}
 """.strip()
 
-def get_standings(client, league_name: str, today_str: str) -> list[dict] | None:
-    prompt = STANDINGS_PROMPT.format(league_name=league_name, today=today_str)
+def get_standings(client, league_name: str, today_str: str,
+                  standings_hint: str = "") -> list[dict] | None:
+    hint = f"\nIMPORTANTE: usa {standings_hint}." if standings_hint else ""
+    prompt = STANDINGS_PROMPT.format(league_name=league_name, today=today_str, hint=hint)
     for attempt in range(2):
         data = extract_json(call_gemini(client, prompt))
         if data and "standings" in data and len(data["standings"]) >= 8:
@@ -143,17 +156,17 @@ MATCH_PROMPT = """
 Fecha buscada: {today} ({today_readable}).
 Liga: {league_name}
 
-TOP 5 (primeros de la tabla): {top5}
-BOTTOM 5 (últimos de la tabla): {bottom5}
+PRIMEROS {k} de la tabla: {top5}
+ÚLTIMOS {k} de la tabla: {bottom5}
 
 Busca en sofascore.com o flashscore.com el fixture/calendario de {league_name}
-para el día {today}. Necesito TODOS los partidos donde un equipo del TOP 5
-juegue contra un equipo del BOTTOM 5 en esa fecha.
+para el día {today}. Necesito TODOS los partidos donde un equipo de los PRIMEROS {k}
+juegue contra un equipo de los ÚLTIMOS {k} en esa fecha.
 
 REGLAS CRÍTICAS:
 1. La fuente DEBE mostrar el partido con fecha {today} — no otro día
 2. Si la fecha en la fuente es distinta de {today}, no lo incluyas
-3. Un equipo debe estar en TOP 5 y el otro en BOTTOM 5 (nunca dos del mismo grupo)
+3. Un equipo debe estar en PRIMEROS y el otro en ÚLTIMOS (nunca dos del mismo grupo)
 4. Usa los nombres EXACTOS de las listas de arriba
 5. Convierte el horario a UTC
 6. match_date debe ser la fecha EXACTA que figura en la fuente ({today})
@@ -168,6 +181,7 @@ def find_matches_today(client, league_name: str, top5: list, bottom5: list,
         league_name    = league_name,
         today          = today_str,
         today_readable = today_readable,
+        k              = len(top5),
         top5           = ", ".join(t["team_name"] for t in top5),
         bottom5        = ", ".join(t["team_name"] for t in bottom5),
     )
@@ -207,13 +221,13 @@ def validate_and_resolve(match: dict, top5: list, bottom5: list,
     home_top, home_bottom = find_entry(home_name, top5), find_entry(home_name, bottom5)
     away_top, away_bottom = find_entry(away_name, top5), find_entry(away_name, bottom5)
 
-    # Regla: uno en TOP 5 y el otro en BOTTOM 5
+    # Regla: uno entre los primeros y el otro entre los últimos
     if home_top and away_bottom:
         home_entry, away_entry = home_top, away_bottom
     elif home_bottom and away_top:
         home_entry, away_entry = home_bottom, away_top
     else:
-        print(f"  ❌ No cumple Top5 vs Bottom5: '{home_name}' vs '{away_name}'")
+        print(f"  ❌ No cumple primeros vs últimos: '{home_name}' vs '{away_name}'")
         return None
 
     home_key = match_key(home_name, team_keys) or normalize(home_name)
@@ -229,7 +243,8 @@ def validate_and_resolve(match: dict, top5: list, bottom5: list,
 
 # ── Escritura en Firestore ────────────────────────────────────────────────────
 
-def write_game(db, league_key: str, game: dict, today_str: str, league_size: int):
+def write_game(db, league_key: str, game: dict, today_str: str,
+               league_size: int, top_bottom: int):
     try:
         h, m = map(int, game["time_utc"].split(":"))
     except ValueError:
@@ -247,6 +262,7 @@ def write_game(db, league_key: str, game: dict, today_str: str, league_size: int
         "homePosition"    : game["home_pos"],
         "visitingPosition": game["away_pos"],
         "leagueSize"      : league_size,
+        "topBottomCount"  : top_bottom,
         "date"            : match_dt,
     })
     print(f"  ✅ Guardado: {game['home_key']} ({game['home_pos']}) "
@@ -286,17 +302,22 @@ def main():
         print(f"\n⚽ [{league_key}] {league_name}")
 
         # Prompt 1 — tabla de posiciones
-        standings = get_standings(client, league_name, today_str)
+        standings = get_standings(client, league_name, today_str,
+                                  league_data.get("standingsHint", ""))
         if not standings:
             print(f"  — Sin tabla disponible, omitiendo")
             continue
 
         n = len(standings)
-        if n < 10:
-            print(f"  — Tabla con {n} equipos: Top 5 y Bottom 5 se solapan, omitiendo")
+        expected = league_data.get("size")
+        if expected and n != expected:
+            print(f"  ⚠️  La tabla tiene {n} equipos y la liga {expected}: revisa standingsHint")
+        k = top_bottom_count(n, league_data.get("topBottomCount"))
+        if 2 * k > n:
+            print(f"  — Tabla con {n} equipos: primeros y últimos se solapan, omitiendo")
             continue
-        top5    = standings[:5]
-        bottom5 = standings[n - 5:]
+        top5    = standings[:k]
+        bottom5 = standings[n - k:]
 
         # Los nombres se buscan primero entre los equipos de la liga
         team_keys = teams_by_league.get(league_key) or all_team_keys
@@ -304,14 +325,14 @@ def main():
         if missing:
             print(f"  ⚠️  Equipos de la tabla que no están en Firestore: {missing}")
 
-        print(f"  TOP 5   : {[t['team_name'] for t in top5]}")
-        print(f"  BOTTOM 5: {[t['team_name'] for t in bottom5]}")
+        print(f"  PRIMEROS {k}: {[t['team_name'] for t in top5]}")
+        print(f"  ÚLTIMOS {k} : {[t['team_name'] for t in bottom5]}")
 
         # Prompt 2 — partidos del día
         matches = find_matches_today(client, league_name, top5, bottom5,
                                      today_str, today_readable)
         if not matches:
-            print(f"  — Sin partido Top5 vs Bottom5 hoy")
+            print(f"  — Sin partido primeros vs últimos hoy")
             continue
 
         for match in matches:
@@ -322,7 +343,7 @@ def main():
             if not resolved:
                 continue
 
-            write_game(db, league_key, resolved, today_str, n)
+            write_game(db, league_key, resolved, today_str, n, k)
             saved += 1
 
     print(f"\n✅ Proceso completado — {saved} partido(s) guardado(s) para {today_str}")
