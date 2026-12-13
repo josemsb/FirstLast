@@ -2,12 +2,13 @@ name: Daily Match Filler
 
 on:
   schedule:
-    - cron: '10 5 * * *'   # 00:10am Perú (UTC-5) = 5:10am UTC — busca partidos del día actual
+    - cron: '10 5 * * *'   # 00:10am Perú (UTC-5) = 5:10am UTC — busca partidos de hoy y mañana
   workflow_dispatch:         # permite ejecución manual desde GitHub
 
 jobs:
   fill-matches:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repo
@@ -19,12 +20,12 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install google-genai firebase-admin
+        run: pip install "anthropic>=1.1" firebase-admin
 
       - name: Run fill_matches.py
         run: python scripts/fill_matches.py
         env:
-          GEMINI_API_KEY:            ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY:         ${{ secrets.ANTHROPIC_API_KEY }}
           FIREBASE_SERVICE_ACCOUNT:  ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           APP_TIMEZONE:              America/Lima
-          DAYS_AHEAD:                "0"
+          DAYS_AHEAD:                "1"   # hoy y mañana

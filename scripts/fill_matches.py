@@ -1,373 +1,434 @@
 """
-Daily match filler.
-Lee ligas de Firestore "tournament" y equipos de "team".
-Por cada liga: 2 prompts a Gemini → standings → partidos primeros vs últimos
-(el 25 % de la tabla, o el número fijado en tournament.topBottomCount).
-Escribe resultados en Firestore "game".
+Agente diario de FirstLast, con Claude.
+
+Por cada liga de Firestore ("tournament") le pide a Claude, que busca en la web,
+dos datos: la tabla de posiciones actual y los partidos de los próximos días
+con su hora de inicio en UTC. Claude solo reporta hechos; la regla
+"primeros contra últimos" la aplica este script (igual que la app), y los
+partidos que la cumplen se escriben en Firestore ("game").
+
+Variables de entorno:
+  ANTHROPIC_API_KEY           clave de la API de Claude
+  FIREBASE_SERVICE_ACCOUNT    JSON de la cuenta de servicio (si no, credenciales por defecto)
+  APP_TIMEZONE                zona para decidir qué es "hoy" (por defecto America/Lima)
+  DAYS_AHEAD                  días extra a cubrir: 0 = solo hoy, 1 = hoy y mañana (por defecto 1)
+  CLAUDE_MODEL                modelo (por defecto claude-opus-5-5)
+  CLAUDE_EFFORT               low | medium | high (por defecto medium)
+  ONLY_LEAGUES                IDs separados por coma para procesar solo esas ligas
+  DRY_RUN=1                   no escribe en Firestore, solo muestra
 """
 
 import json
 import math
 import os
-import re
-import unicodedata
-from datetime import datetime, timezone, timedelta
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import firebase_admin
-from firebase_admin import credentials, firestore
-from google import genai
-from google.genai import types
+import anthropic
 
-# ── Config ──────────────────────────────────────────────────────────────────
+# ── Configuración ────────────────────────────────────────────────────────────
 
-MODEL = "gemini-2.5-flash"
+MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
+EFFORT = os.environ.get("CLAUDE_EFFORT", "medium")
+MAX_RESUMES = 6          # reanudaciones por "pause_turn" de la búsqueda web
+PARALLEL_LEAGUES = 4     # ligas consultadas a la vez
 
 # Primeros/últimos = 25 % de la tabla, redondeado hacia arriba.
 # Misma fórmula que la app (model/TopBottomRule.kt).
 TOP_BOTTOM_SHARE = 0.25
+
+SUBMIT_TOOL = "guardar_liga"
+
 
 def top_bottom_count(league_size: int, override=None) -> int:
     if isinstance(override, int) and override > 0:
         return override
     return math.ceil(league_size * TOP_BOTTOM_SHARE)
 
+
+def is_top_vs_bottom(home_pos: int, away_pos: int, size: int, k: int) -> bool:
+    if k < 1 or 2 * k > size:
+        return False
+    bottom = range(size - k + 1, size + 1)
+    top = range(1, k + 1)
+    return (home_pos in top and away_pos in bottom) or (away_pos in top and home_pos in bottom)
+
+
 # ── Firebase ─────────────────────────────────────────────────────────────────
 
-def init_firebase():
+def init_firestore():
+    import firebase_admin
+    from firebase_admin import credentials, firestore
+
     sa_json = os.environ.get("FIREBASE_SERVICE_ACCOUNT")
     cred = credentials.Certificate(json.loads(sa_json)) if sa_json \
         else credentials.ApplicationDefault()
     firebase_admin.initialize_app(cred)
     return firestore.client()
 
-# ── Gemini ────────────────────────────────────────────────────────────────────
 
-def make_gemini_client():
-    return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+# ── Lo que Claude debe entregar ──────────────────────────────────────────────
 
-def call_gemini(client, prompt: str) -> str:
-    config = types.GenerateContentConfig(
-        tools=[types.Tool(google_search=types.GoogleSearch())],
-        temperature=0.0,
-        max_output_tokens=4096,
+LEAGUE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "standings": {
+            "type": "array",
+            "description": "Tabla de posiciones completa y actual, en orden.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "pos": {"type": "integer"},
+                    "team_name": {"type": "string"},
+                    "team_id": {
+                        "type": "string",
+                        "description": "ID de la lista de equipos dada; cadena vacía si no está.",
+                    },
+                },
+                "required": ["pos", "team_name", "team_id"],
+                "additionalProperties": False,
+            },
+        },
+        "fixtures": {
+            "type": "array",
+            "description": "Todos los partidos de la liga que empiezan dentro de la ventana pedida.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "home_team_id": {"type": "string"},
+                    "away_team_id": {"type": "string"},
+                    "home_name": {"type": "string"},
+                    "away_name": {"type": "string"},
+                    "kickoff_utc": {
+                        "anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}],
+                        "description": "Inicio en UTC (ISO-8601, terminado en Z); null si la hora no está confirmada.",
+                    },
+                },
+                "required": ["home_team_id", "away_team_id", "home_name", "away_name", "kickoff_utc"],
+                "additionalProperties": False,
+            },
+        },
+        "sources": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "string", "description": "Dudas o advertencias; cadena vacía si no hay."},
+    },
+    "required": ["standings", "fixtures", "sources", "notes"],
+    "additionalProperties": False,
+}
+
+TOOLS = [
+    {"type": "web_search_20260318", "name": "web_search", "max_uses": 8},
+    {"type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 6},
+    {
+        "name": SUBMIT_TOOL,
+        "description": "Entrega la tabla y los partidos encontrados. Llámala una sola vez, al final.",
+        "strict": True,
+        "input_schema": LEAGUE_SCHEMA,
+    },
+]
+
+SYSTEM = """\
+Eres el investigador de datos de FirstLast, una app de fútbol. Tu trabajo es \
+reportar hechos verificados en la web, no opinar ni completar con memoria.
+
+- Usa fuentes actualizadas (sofascore.com, flashscore.com, espn.com, la web oficial \
+de la liga). La tabla debe ser la de la fecha de hoy, no la de temporadas anteriores.
+- Si una liga está en receso o no hay partidos en la ventana, devuelve fixtures vacío.
+- Las horas de inicio van en UTC. Convierte desde la hora local de la fuente con \
+cuidado: un partido de noche en América suele caer al día siguiente en UTC.
+- Para cada equipo usa el ID de la lista que te doy. Si un equipo no está en la \
+lista, deja el ID vacío; no inventes IDs.
+- Cuando tengas los datos, llama a la herramienta guardar_liga una sola vez.\
+"""
+
+PROMPT = """\
+Liga: {name} ({country}). Debe tener {size} equipos en la tabla.{hint}
+Hoy es {today} en {tz}.
+
+1. Busca la tabla de posiciones actual completa ({size} equipos).
+2. Busca todos los partidos de esta liga que empiezan entre {start_utc} y \
+{end_utc} (UTC), con su hora de inicio en UTC.
+
+Equipos conocidos (ID: nombre):
+{teams}
+"""
+
+
+@dataclass
+class LeagueResult:
+    league_id: str
+    data: dict | None = None
+    error: str | None = None
+    searches: int = 0
+    usage: dict = field(default_factory=dict)
+
+
+def ask_claude(client, league_id: str, league: dict, team_names: dict,
+               today: str, tz_name: str, start_utc: datetime, end_utc: datetime) -> LeagueResult:
+    hint = f"\nIMPORTANTE: usa {league['standingsHint']}." if league.get("standingsHint") else ""
+    teams = "\n".join(f"- {tid}: {name}" for tid, name in sorted(team_names.items())) or "(ninguno)"
+    prompt = PROMPT.format(
+        name=league.get("name", league_id), country=league.get("country", ""),
+        size=league.get("size", "?"), hint=hint, today=today, tz=tz_name,
+        start_utc=start_utc.strftime("%Y-%m-%dT%H:%MZ"), end_utc=end_utc.strftime("%Y-%m-%dT%H:%MZ"),
+        teams=teams,
     )
-    return client.models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config=config,
-    ).text or ""
+    messages = [{"role": "user", "content": prompt}]
+    result = LeagueResult(league_id)
+    container = None
+    nudged = False
 
-# ── Normalización y match de keys ────────────────────────────────────────────
+    for _ in range(MAX_RESUMES + 2):
+        kwargs = dict(
+            model=MODEL,
+            max_tokens=16000,
+            system=SYSTEM,
+            tools=TOOLS,
+            messages=messages,
+            output_config={"effort": EFFORT},
+            # Si un filtro de seguridad rechaza la petición, la API la reintenta con otro modelo
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+        )
+        if container:
+            kwargs["container"] = container
+        try:
+            response = client.beta.messages.create(**kwargs)
+        except anthropic.RateLimitError as e:
+            result.error = f"límite de uso de la API: {e}"
+            return result
+        except anthropic.APIStatusError as e:
+            result.error = f"error de la API ({e.status_code}): {e.message}"
+            return result
+        except anthropic.APIConnectionError as e:
+            result.error = f"sin conexión con la API: {e}"
+            return result
 
-def normalize(text: str) -> str:
-    nfkd = unicodedata.normalize("NFKD", text.lower().strip())
-    ascii_str = nfkd.encode("ascii", "ignore").decode("ascii")
-    return re.sub(r"[^a-z0-9_]", "", ascii_str.replace(" ", "_").replace("-", "_"))
+        u = response.usage
+        result.usage["input"] = result.usage.get("input", 0) + (u.input_tokens or 0)
+        result.usage["output"] = result.usage.get("output", 0) + (u.output_tokens or 0)
+        stu = getattr(u, "server_tool_use", None)
+        result.searches += getattr(stu, "web_search_requests", 0) or 0
+        if getattr(response, "container", None):
+            container = response.container.id
 
-def match_key(ai_name: str, valid_keys: set) -> str | None:
-    """Busca el document ID más parecido en la colección team."""
-    if ai_name in valid_keys:
-        return ai_name
+        submit = next((b for b in response.content
+                       if b.type == "tool_use" and b.name == SUBMIT_TOOL), None)
+        if submit:
+            result.data = submit.input if isinstance(submit.input, dict) else json.loads(submit.input)
+            return result
 
-    norm = normalize(ai_name)
-    if norm in valid_keys:
-        return norm
+        if response.stop_reason == "refusal":
+            result.error = "Claude rechazó la petición"
+            return result
+        if response.stop_reason == "max_tokens":
+            result.error = "respuesta cortada por max_tokens"
+            return result
 
-    # Abreviaturas frecuentes: "U. de Chile" → universidad_de_chile
-    norm = re.sub(r"(^|_)u(?=_|$)", r"\1universidad", norm)
-    if norm in valid_keys:
-        return norm
+        messages.append({"role": "assistant", "content": response.content})
+        if response.stop_reason == "pause_turn":
+            continue   # la búsqueda web pausó: se reenvía tal cual y sigue
+        if nudged:
+            break
+        # Terminó sin entregar los datos: se le pide una vez más
+        messages.append({"role": "user", "content": f"Entrega ahora los datos con la herramienta {SUBMIT_TOOL}."})
+        nudged = True
 
-    for k in valid_keys:
-        if normalize(k) == norm:
-            return k
+    result.error = result.error or "Claude no entregó los datos"
+    return result
 
-    words = [w for w in norm.split("_") if len(w) >= 3]
-    if words:
-        candidates = [k for k in valid_keys if all(w in normalize(k) for w in words)]
-        if len(candidates) == 1:
-            return candidates[0]
-        if len(candidates) > 1:
-            return min(candidates, key=len)
 
-        reverse = [k for k in valid_keys
-                   if all(w in norm for w in normalize(k).split("_") if len(w) >= 3)]
-        if len(reverse) == 1:
-            return reverse[0]
+# ── Validación (todo lo que decide qué se guarda está aquí, no en el modelo) ─
 
-    return None
-
-# ── Extracción de JSON ────────────────────────────────────────────────────────
-
-def extract_json(text: str) -> dict | None:
-    text = text.strip()
-    if text.startswith("```"):
-        nl = text.find("\n")
-        text = text[nl + 1:] if nl != -1 else text
-    text = text.rstrip("`").strip()
-    start = text.find("{")
-    if start >= 0:
-        text = text[start:]
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
+def parse_kickoff(value) -> datetime | None:
+    if not isinstance(value, str) or not value:
         return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None   # sin zona horaria no se puede saber la hora real
+    return dt.astimezone(timezone.utc)
 
-# ── Prompt 1: tabla de posiciones ────────────────────────────────────────────
 
-STANDINGS_PROMPT = """
-Eres un extractor de datos deportivos. Fecha hoy: {today}.
-
-Busca en sofascore.com o flashscore.com la tabla de posiciones ACTUAL
-de {league_name} (temporada en curso).{hint}
-
-REGLAS:
-- Usa SOLO fuentes fechadas en los últimos 7 días
-- Si no encuentras fuente reciente devuelve: {{"error": "no_data"}}
-- NO uses conocimiento de entrenamiento para inferir posiciones
-- Devuelve TODOS los equipos en orden de posición
-
-Devuelve SOLO este JSON sin texto adicional:
-{{
-  "source_url": "https://...",
-  "standings": [
-    {{"pos": 1, "team_name": "Nombre del equipo"}},
-    {{"pos": 2, "team_name": "Nombre del equipo"}}
-  ]
-}}
-""".strip()
-
-def clean_standings(rows) -> list[dict] | None:
-    """Deja la tabla con posiciones enteras 1..n en orden; None si no es coherente."""
+def clean_standings(rows, known_ids: set) -> list[dict] | None:
+    """Tabla con posiciones 1..n en orden; None si no es coherente."""
     if not isinstance(rows, list):
         return None
     out = []
     for r in rows:
-        if not isinstance(r, dict) or not r.get("team_name"):
+        if not isinstance(r, dict) or not r.get("team_name") or not isinstance(r.get("pos"), int):
             return None
-        try:
-            pos = int(str(r.get("pos")).strip().rstrip("."))
-        except ValueError:
-            return None
-        out.append({"pos": pos, "team_name": str(r["team_name"])})
+        tid = r.get("team_id") or ""
+        out.append({"pos": r["pos"], "team_name": r["team_name"],
+                    "team_id": tid if tid in known_ids else ""})
     out.sort(key=lambda r: r["pos"])
     if [r["pos"] for r in out] != list(range(1, len(out) + 1)):
-        return None   # posiciones repetidas o con huecos
+        return None
     return out
 
-def get_standings(client, league_name: str, today_str: str,
-                  standings_hint: str = "") -> list[dict] | None:
-    hint = f"\nIMPORTANTE: usa {standings_hint}." if standings_hint else ""
-    prompt = STANDINGS_PROMPT.format(league_name=league_name, today=today_str, hint=hint)
-    for attempt in range(2):
-        data = extract_json(call_gemini(client, prompt))
-        standings = clean_standings(data.get("standings")) if data else None
-        if standings and len(standings) >= 8:
-            print(f"  📊 Tabla obtenida ({len(standings)} equipos) — {data.get('source_url','')}")
-            return standings
-        print(f"  ⚠️  Intento {attempt + 1} fallido para standings de {league_name}")
-    return None
 
-# ── Prompt 2: partidos del día ───────────────────────────────────────────────
-
-MATCH_PROMPT = """
-Fecha buscada: {today} ({today_readable}).
-Liga: {league_name}
-
-PRIMEROS {k} de la tabla: {top5}
-ÚLTIMOS {k} de la tabla: {bottom5}
-
-Busca en sofascore.com o flashscore.com el fixture/calendario de {league_name}
-para el día {today}. Necesito TODOS los partidos donde un equipo de los PRIMEROS {k}
-juegue contra un equipo de los ÚLTIMOS {k} en esa fecha.
-
-REGLAS CRÍTICAS:
-1. La fuente DEBE mostrar el partido con fecha {today} — no otro día
-2. Si la fecha en la fuente es distinta de {today}, no lo incluyas
-3. Un equipo debe estar en PRIMEROS y el otro en ÚLTIMOS (nunca dos del mismo grupo)
-4. Usa los nombres EXACTOS de las listas de arriba
-5. Convierte el horario a UTC
-6. match_date debe ser la fecha EXACTA que figura en la fuente ({today})
-
-Devuelve SOLO este JSON (lista vacía si no hay partidos):
-{{"matches": [{{"home_name": "nombre exacto de la lista", "away_name": "nombre exacto de la lista", "time_utc": "HH:MM", "match_date": "{today}"}}]}}
-""".strip()
-
-def find_matches_today(client, league_name: str, top5: list, bottom5: list,
-                       today_str: str, today_readable: str) -> list[dict]:
-    prompt = MATCH_PROMPT.format(
-        league_name    = league_name,
-        today          = today_str,
-        today_readable = today_readable,
-        k              = len(top5),
-        top5           = ", ".join(t["team_name"] for t in top5),
-        bottom5        = ", ".join(t["team_name"] for t in bottom5),
-    )
-    for attempt in range(2):
-        raw = call_gemini(client, prompt)
-        data = extract_json(raw)
-        if data is not None:
-            matches = data.get("matches")
-            if matches is None and data.get("match"):   # formato antiguo
-                matches = [data["match"]]
-            matches = [m for m in (matches or []) if isinstance(m, dict)]
-            if not matches:
-                print(f"  ℹ️  Gemini respondió: sin partidos para {league_name}")
-            return matches
-        print(f"  ⚠️  Intento {attempt + 1} — respuesta no parseable: {raw[:200]}")
-    return []
-
-# ── Validación y resolución de keys ──────────────────────────────────────────
-
-def find_entry(name: str, entries: list) -> dict | None:
-    norm = normalize(name or "")
-    for t in entries:
-        if normalize(t["team_name"]) == norm:
-            return t
-    return None
-
-def validate_and_resolve(match: dict, top5: list, bottom5: list,
-                         team_keys: set, today_str: str) -> dict | None:
-    match_date = match.get("match_date", "")
-    if match_date and match_date != today_str:
-        print(f"  ❌ Fecha incorrecta: la IA devolvió partido del {match_date}, se busca {today_str}")
+def select_games(data: dict, league: dict, known_ids: set,
+                 start_utc: datetime, end_utc: datetime, log) -> list[dict] | None:
+    """Partidos que cumplen la regla, listos para guardar. None si la liga se omite."""
+    standings = clean_standings(data.get("standings"), known_ids)
+    if not standings:
+        log("❌ Tabla incoherente (posiciones repetidas o con huecos), se omite")
+        return None
+    n = len(standings)
+    expected = league.get("size")
+    if expected and n != expected:
+        log(f"❌ La tabla tiene {n} equipos y la liga {expected}, se omite (revisa standingsHint)")
         return None
 
-    home_name = match.get("home_name", "")
-    away_name = match.get("away_name", "")
-
-    home_top, home_bottom = find_entry(home_name, top5), find_entry(home_name, bottom5)
-    away_top, away_bottom = find_entry(away_name, top5), find_entry(away_name, bottom5)
-
-    # Regla: uno entre los primeros y el otro entre los últimos
-    if home_top and away_bottom:
-        home_entry, away_entry = home_top, away_bottom
-    elif home_bottom and away_top:
-        home_entry, away_entry = home_bottom, away_top
-    else:
-        print(f"  ❌ No cumple primeros vs últimos: '{home_name}' vs '{away_name}'")
+    k = top_bottom_count(n, league.get("topBottomCount"))
+    if 2 * k > n:
+        log(f"❌ Con {n} equipos los primeros y los últimos se solapan, se omite")
         return None
+    pos_by_id = {r["team_id"]: r["pos"] for r in standings if r["team_id"]}
+    unknown = [r["team_name"] for r in standings if not r["team_id"]]
+    if unknown:
+        log(f"⚠️  Equipos de la tabla que no están en Firestore: {unknown}")
+    log(f"PRIMEROS {k}: {[r['team_name'] for r in standings[:k]]}")
+    log(f"ÚLTIMOS {k} : {[r['team_name'] for r in standings[n - k:]]}")
 
-    home_key = match_key(home_name, team_keys) or normalize(home_name)
-    away_key = match_key(away_name, team_keys) or normalize(away_name)
+    games = []
+    for f in data.get("fixtures") or []:
+        label = f"{f.get('home_name')} vs {f.get('away_name')}"
+        home, away = f.get("home_team_id"), f.get("away_team_id")
+        if home not in pos_by_id or away not in pos_by_id:
+            continue   # equipo desconocido: no se inventa un ID
+        hp, ap = pos_by_id[home], pos_by_id[away]
+        if not is_top_vs_bottom(hp, ap, n, k):
+            continue
+        kickoff = parse_kickoff(f.get("kickoff_utc"))
+        if kickoff is None:
+            log(f"⚠️  {label}: sin hora confirmada, se omite por ahora")
+            continue
+        if not (start_utc <= kickoff < end_utc):
+            log(f"⚠️  {label}: {kickoff:%Y-%m-%d %H:%M} UTC fuera de la ventana, se omite")
+            continue
+        games.append({"home": home, "away": away, "home_pos": hp, "away_pos": ap,
+                      "kickoff": kickoff, "size": n, "k": k})
+    return games
 
-    return {
-        "home_key": home_key,
-        "home_pos": home_entry["pos"],
-        "away_key": away_key,
-        "away_pos": away_entry["pos"],
-        "time_utc": match.get("time_utc", "00:00"),
-    }
 
-# ── Escritura en Firestore ────────────────────────────────────────────────────
+# ── Escritura en Firestore ───────────────────────────────────────────────────
 
-def write_game(db, league_key: str, game: dict, today_str: str,
-               league_size: int, top_bottom: int):
-    try:
-        h, m = map(int, game["time_utc"].split(":"))
-    except ValueError:
-        h, m = 0, 0
+def doc_id(league_id: str, g: dict, tz) -> str:
+    local_day = g["kickoff"].astimezone(tz).strftime("%Y-%m-%d")
+    return f"{local_day}_{league_id}_{g['home']}_{g['away']}"
 
-    y, mo, d = map(int, today_str.split("-"))
-    match_dt = datetime(y, mo, d, h, m, 0, tzinfo=timezone.utc)
 
-    # ID determinístico: si el script corre dos veces el mismo día no duplica
-    doc_id = f"{today_str}_{league_key}_{game['home_key']}_{game['away_key']}"
-    db.collection("game").document(doc_id).set({
-        "season"          : league_key,
-        "homeTeam"        : game["home_key"],
-        "visitingTeam"    : game["away_key"],
-        "homePosition"    : game["home_pos"],
-        "visitingPosition": game["away_pos"],
-        "leagueSize"      : league_size,
-        "topBottomCount"  : top_bottom,
-        "date"            : match_dt,
-    })
-    print(f"  ✅ Guardado: {game['home_key']} ({game['home_pos']}) "
-          f"vs {game['away_key']} ({game['away_pos']}) — {game['time_utc']} UTC")
+def sync_league(db, league_id: str, games: list[dict], existing: list, tz, dry_run: bool, log):
+    """Deja en Firestore exactamente estos partidos de la liga dentro de la ventana."""
+    keep = set()
+    for g in games:
+        did = doc_id(league_id, g, tz)
+        keep.add(did)
+        log(f"✅ {g['home']} ({g['home_pos']}) vs {g['away']} ({g['away_pos']}) — "
+            f"{g['kickoff'].astimezone(tz):%d/%m %H:%M} hora local")
+        if not dry_run:
+            db.collection("game").document(did).set({
+                "season": league_id,
+                "homeTeam": g["home"],
+                "visitingTeam": g["away"],
+                "homePosition": g["home_pos"],
+                "visitingPosition": g["away_pos"],
+                "leagueSize": g["size"],
+                "topBottomCount": g["k"],
+                "date": g["kickoff"],
+            })
+    # Partidos que ya no cumplen la regla (cambió la tabla o el horario)
+    for doc in existing:
+        if doc.id not in keep:
+            log(f"🗑️  Ya no cumple la regla, se quita: {doc.id}")
+            if not dry_run:
+                doc.reference.delete()
 
-# ── Main ──────────────────────────────────────────────────────────────────────
+
+# ── Main ─────────────────────────────────────────────────────────────────────
 
 def main():
-    db     = init_firebase()
-    client = make_gemini_client()
+    sys.stdout.reconfigure(encoding="utf-8")
+    dry_run = os.environ.get("DRY_RUN") == "1"
+    tz_name = os.environ.get("APP_TIMEZONE", "America/Lima")
+    tz = ZoneInfo(tz_name)
+    days_ahead = int(os.environ.get("DAYS_AHEAD", "1"))
 
-    tz             = ZoneInfo(os.environ.get("APP_TIMEZONE", "America/Lima"))
-    days_ahead     = int(os.environ.get("DAYS_AHEAD", "1"))
-    target         = datetime.now(tz) + timedelta(days=days_ahead)
-    today_str      = target.strftime("%Y-%m-%d")
-    today_readable = target.strftime("%-d de %B de %Y")
+    now_local = datetime.now(tz)
+    start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    start_utc = start_local.astimezone(timezone.utc)
+    end_utc = (start_local + timedelta(days=days_ahead + 1)).astimezone(timezone.utc)
+    today = start_local.strftime("%Y-%m-%d")
 
-    print(f"\n📅 Procesando partidos para: {today_str}\n")
+    db = init_firestore()
+    client = anthropic.Anthropic()
 
-    # Leer ligas desde Firestore
-    tournaments = {doc.id: doc.to_dict() for doc in db.collection("tournament").stream()}
-    print(f"🏆 Ligas en Firestore: {list(tournaments.keys())}")
+    tournaments = {d.id: d.to_dict() for d in db.collection("tournament").stream()}
+    only = {x.strip() for x in os.environ.get("ONLY_LEAGUES", "").split(",") if x.strip()}
+    if only:
+        tournaments = {k: v for k, v in tournaments.items() if k in only}
 
-    # Leer equipos desde Firestore: IDs de todos y agrupados por liga
-    all_team_keys = set()
-    teams_by_league: dict[str, set] = {}
-    for doc in db.collection("team").stream():
-        all_team_keys.add(doc.id)
-        league = (doc.to_dict() or {}).get("tournament")
-        if league:
-            teams_by_league.setdefault(league, set()).add(doc.id)
-    print(f"👥 Equipos en Firestore: {len(all_team_keys)}\n")
+    names_by_league: dict[str, dict] = {}
+    for d in db.collection("team").stream():
+        t = d.to_dict() or {}
+        if t.get("tournament"):
+            names_by_league.setdefault(t["tournament"], {})[d.id] = t.get("name", d.id)
 
-    saved = 0
-    for league_key, league_data in tournaments.items():
-        league_name = league_data.get("name", league_key)
-        print(f"\n⚽ [{league_key}] {league_name}")
+    print(f"📅 Ventana: {today} y {days_ahead} día(s) más "
+          f"({start_utc:%Y-%m-%d %H:%M} a {end_utc:%Y-%m-%d %H:%M} UTC)")
+    print(f"🤖 Modelo: {MODEL} (esfuerzo {EFFORT}){' — DRY RUN' if dry_run else ''}")
+    print(f"🏆 Ligas: {sorted(tournaments)}\n")
 
-        # Prompt 1 — tabla de posiciones
-        standings = get_standings(client, league_name, today_str,
-                                  league_data.get("standingsHint", ""))
-        if not standings:
-            print(f"  — Sin tabla disponible, omitiendo")
+    # Partidos ya guardados en la ventana, para quitar los que dejen de cumplir
+    from google.cloud.firestore_v1.base_query import FieldFilter
+    in_window = list(db.collection("game")
+                     .where(filter=FieldFilter("date", ">=", start_utc))
+                     .where(filter=FieldFilter("date", "<", end_utc)).stream())
+
+    with ThreadPoolExecutor(PARALLEL_LEAGUES) as pool:
+        futures = {
+            lid: pool.submit(ask_claude, client, lid, league, names_by_league.get(lid, {}),
+                             today, tz_name, start_utc, end_utc)
+            for lid, league in tournaments.items()
+        }
+
+    saved, failed, searches, tok_in, tok_out = 0, [], 0, 0, 0
+    for lid, league in sorted(tournaments.items()):
+        res = futures[lid].result()
+        searches += res.searches
+        tok_in += res.usage.get("input", 0)
+        tok_out += res.usage.get("output", 0)
+        print(f"\n⚽ [{lid}] {league.get('name', lid)} — {res.searches} búsquedas")
+        log = lambda msg: print(f"  {msg}")
+        if res.error:
+            log(f"❌ {res.error}")
+            failed.append(lid)
             continue
+        if res.data.get("notes"):
+            log(f"📝 {res.data['notes']}")
+        games = select_games(res.data, league, set(names_by_league.get(lid, {})), start_utc, end_utc, log)
+        if games is None:
+            failed.append(lid)
+            continue   # sin datos fiables no se toca lo que ya hay
+        if not games:
+            log("— Sin partidos primeros vs últimos en la ventana")
+        existing = [d for d in in_window if (d.to_dict() or {}).get("season") == lid]
+        sync_league(db, lid, games, existing, tz, dry_run, log)
+        saved += len(games)
 
-        n = len(standings)
-        expected = league_data.get("size")
-        if expected and n != expected:
-            # Una tabla incompleta convierte equipos de mitad de tabla en "últimos"
-            print(f"  ❌ La tabla tiene {n} equipos y la liga {expected}: omitiendo (revisa standingsHint)")
-            continue
-        k = top_bottom_count(n, league_data.get("topBottomCount"))
-        if 2 * k > n:
-            print(f"  — Tabla con {n} equipos: primeros y últimos se solapan, omitiendo")
-            continue
-        top5    = standings[:k]
-        bottom5 = standings[n - k:]
+    print(f"\n✅ {saved} partido(s) guardado(s). Búsquedas: {searches}. "
+          f"Tokens: {tok_in:,} entrada / {tok_out:,} salida.")
+    if failed:
+        print(f"⚠️  Ligas sin actualizar: {failed}")
+    # Falla el job solo si no se pudo procesar ninguna liga (p. ej. clave inválida)
+    if tournaments and len(failed) == len(tournaments):
+        sys.exit(1)
 
-        # Los nombres se buscan primero entre los equipos de la liga
-        team_keys = teams_by_league.get(league_key) or all_team_keys
-        missing = [t["team_name"] for t in standings if not match_key(t["team_name"], team_keys)]
-        if missing:
-            print(f"  ⚠️  Equipos de la tabla que no están en Firestore: {missing}")
-
-        print(f"  PRIMEROS {k}: {[t['team_name'] for t in top5]}")
-        print(f"  ÚLTIMOS {k} : {[t['team_name'] for t in bottom5]}")
-
-        # Prompt 2 — partidos del día
-        matches = find_matches_today(client, league_name, top5, bottom5,
-                                     today_str, today_readable)
-        if not matches:
-            print(f"  — Sin partido primeros vs últimos hoy")
-            continue
-
-        for match in matches:
-            print(f"  🔍 Partido encontrado: {match.get('home_name')} vs {match.get('away_name')}")
-
-            # Validar regla + resolver keys de Firestore
-            resolved = validate_and_resolve(match, top5, bottom5, team_keys, today_str)
-            if not resolved:
-                continue
-
-            write_game(db, league_key, resolved, today_str, n, k)
-            saved += 1
-
-    print(f"\n✅ Proceso completado — {saved} partido(s) guardado(s) para {today_str}")
 
 if __name__ == "__main__":
     main()
