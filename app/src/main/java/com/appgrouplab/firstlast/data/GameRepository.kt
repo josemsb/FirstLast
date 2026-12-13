@@ -52,7 +52,7 @@ class GameRepository {
             val teamIds = gamesSnap.documents
                 .flatMap { listOfNotNull(it.getString("homeTeam"), it.getString("visitingTeam")) }
                 .distinct()
-            val teams = fetchTeamNames(teamIds)
+            val teams = fetchTeams(teamIds)
 
             val tournaments = tournamentsJob.await().documents.associateBy { it.id }
 
@@ -75,7 +75,7 @@ class GameRepository {
         GameState.Error(GameError.SERVER)
     }
 
-    private suspend fun fetchTeamNames(ids: List<String>): Map<String, String> = coroutineScope {
+    private suspend fun fetchTeams(ids: List<String>): Map<String, DocumentSnapshot> = coroutineScope {
         ids.chunked(WHERE_IN_LIMIT)
             .map { chunk ->
                 async {
@@ -88,11 +88,11 @@ class GameRepository {
             }
             .awaitAll()
             .flatten()
-            .associate { it.id to (it.getString("name") ?: it.id) }
+            .associateBy { it.id }
     }
 
     private fun DocumentSnapshot.toGame(
-        teams: Map<String, String>,
+        teams: Map<String, DocumentSnapshot>,
         tournaments: Map<String, DocumentSnapshot>
     ): Game? {
         val season       = getString("season")                    ?: return skip("season")
@@ -110,11 +110,25 @@ class GameRepository {
 
         return Game(
             id         = id,
-            league     = League(name = tournament?.getString("name") ?: season, key = season),
-            home       = TeamEntry(name = teams[homeTeam] ?: homeTeam, key = homeTeam, pos = homePos),
-            away       = TeamEntry(name = teams[visitingTeam] ?: visitingTeam, key = visitingTeam, pos = awayPos),
+            league     = League(
+                name    = tournament?.getString("name") ?: season,
+                key     = season,
+                logoUrl = tournament?.getString("logoUrl")
+            ),
+            home       = teams.entry(homeTeam, homePos),
+            away       = teams.entry(visitingTeam, awayPos),
             kickoff    = Instant.ofEpochSecond(timestamp.seconds, timestamp.nanoseconds.toLong()),
             leagueSize = leagueSize
+        )
+    }
+
+    private fun Map<String, DocumentSnapshot>.entry(teamId: String, pos: Int): TeamEntry {
+        val doc = this[teamId]
+        return TeamEntry(
+            name    = doc?.getString("name") ?: teamId,
+            key     = teamId,
+            pos     = pos,
+            logoUrl = doc?.getString("logoUrl")
         )
     }
 
