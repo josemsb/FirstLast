@@ -1,26 +1,22 @@
-import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.services)
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.0"
-}
-
-val localProperties = Properties().also { props ->
-    val file = rootProject.file("local.properties")
-    if (file.exists()) props.load(file.inputStream())
 }
 
 android {
     namespace = "com.appgrouplab.firstlast"
-    compileSdk = 35
+    // Compose y AndroidX recientes exigen compilar contra 37.1; el target sigue en 36 (requisito de Play)
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.appgrouplab.firstlast"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 5
         versionName = "1.5"
 
@@ -28,12 +24,6 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
-
-        buildConfigField(
-            "String",
-            "GEMINI_API_KEY",
-            "\"${localProperties.getProperty("GEMINI_API_KEY", "")}\""
-        )
     }
 
     buildTypes {
@@ -50,15 +40,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
-        buildConfig = true
         compose = true
-    }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.7.6"
     }
     packaging {
         resources {
@@ -71,41 +54,40 @@ android {
     }
 }
 
-configurations.all {
-    resolutionStrategy.eachDependency {
-        if (requested.group == "com.google.protobuf" && requested.name == "protobuf-java") {
-            useTarget("com.google.protobuf:protobuf-javalite:${requested.version}")
-            because("Android requires protobuf-javalite, not protobuf-java")
-        }
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 
 dependencies {
-
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("com.google.android.gms:play-services-ads:24.8.0")
-    implementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.activity.compose)
+
+    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
+    implementation(libs.androidx.material.icons.core)
 
-    implementation(platform("com.google.firebase:firebase-bom:34.3.0"))
+    implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.analytics)
     implementation(libs.firebase.perf)
     implementation(libs.firebase.firestore)
-    implementation(libs.workmanager)
-    implementation(libs.androidx.lifecycle.process)
 
-    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.workmanager)
+    implementation(libs.play.services.ads)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.junit4)
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)

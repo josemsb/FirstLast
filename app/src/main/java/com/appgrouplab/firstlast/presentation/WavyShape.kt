@@ -40,7 +40,7 @@ class WavyShape(
 
             val finalControlY = controlY.coerceIn(0f, size.height)
 
-            path.quadraticBezierTo(
+            path.quadraticTo(
                 x1 = controlX, y1 = finalControlY,
                 x2 = endX, y2 = waveCenterY
             )

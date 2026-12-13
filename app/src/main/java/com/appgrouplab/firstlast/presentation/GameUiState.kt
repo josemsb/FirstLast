@@ -1,5 +1,6 @@
 package com.appgrouplab.firstlast.presentation
 
+import com.appgrouplab.firstlast.data.GameError
 import com.appgrouplab.firstlast.model.Game
 import com.appgrouplab.firstlast.model.League
 
@@ -9,5 +10,5 @@ sealed class GameUiState {
         val games: List<Game>,
         val leagues: List<League>
     ) : GameUiState()
-    data class Error(val message: String) : GameUiState()
+    data class Error(val error: GameError) : GameUiState()
 }

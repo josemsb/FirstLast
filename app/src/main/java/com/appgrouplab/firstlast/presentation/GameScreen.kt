@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.appgrouplab.firstlast.data.GameError
 import com.appgrouplab.firstlast.model.League
 import com.appgrouplab.firstlast.ui.theme.GreenFistLast
 import kotlinx.coroutines.delay
@@ -119,7 +120,7 @@ fun GameScreen(viewModel: GameViewModel) {
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                items(state.games) { game ->
+                                items(state.games, key = { it.id }) { game ->
                                     GameCard(game = game)
                                 }
                             }
@@ -144,14 +145,20 @@ fun GameScreen(viewModel: GameViewModel) {
                             )
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "No se pudieron cargar los partidos",
+                                text = when (state.error) {
+                                    GameError.NO_CONNECTION -> "Sin conexión a internet"
+                                    GameError.SERVER        -> "No se pudieron cargar los partidos"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = state.message,
+                                text = when (state.error) {
+                                    GameError.NO_CONNECTION -> "Revisa tu conexión y vuelve a intentarlo."
+                                    GameError.SERVER        -> "Ocurrió un problema en el servidor. Inténtalo de nuevo en unos minutos."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
