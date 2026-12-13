@@ -155,14 +155,7 @@ class GameViewModel(
             .atStartOfDay(ZoneId.systemDefault())
             .toInstant()
 
-        // TODO: restaurar filtro top5/bottom5 cuando termines de probar la UI
-//        val filtered = games.filter { game ->
-//            val h = game.home.pos
-//            val v = game.away.pos
-//            val bottomThreshold = game.leagueSize - 4
-//            ((h in 1..5) && (v >= bottomThreshold)) || ((v in 1..5) && (h >= bottomThreshold))
-//        }
-        val filtered = games
+        val filtered = games.filter(::isTopVsBottom)
 
         val upcoming = filtered.filter { game ->
             try {
@@ -178,5 +171,14 @@ class GameViewModel(
         Log.d(TAG, "sortAndFilter: ${upcoming.size} partidos desde hoy en adelante")
 
         return upcoming.sortedBy { it.dateTimeIso }
+    }
+
+    /** Regla de la app: un equipo del Top 5 contra uno de los 5 últimos de su liga. */
+    private fun isTopVsBottom(game: Game): Boolean {
+        val bottomStart = game.leagueSize - 4
+        if (bottomStart <= 5) return false   // liga demasiado chica: los grupos se solapan
+        val h = game.home.pos
+        val v = game.away.pos
+        return (h in 1..5 && v >= bottomStart) || (v in 1..5 && h >= bottomStart)
     }
 }
