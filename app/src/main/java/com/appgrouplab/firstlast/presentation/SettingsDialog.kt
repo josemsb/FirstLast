@@ -21,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.appgrouplab.firstlast.ui.theme.GreenFistLast
 
 @Composable
 fun SettingsDialog(
@@ -49,7 +48,7 @@ fun SettingsDialog(
                     Icon(
                         imageVector = Icons.Default.Notifications,
                         contentDescription = null,
-                        tint = if (notificationsEnabled) GreenFistLast
+                        tint = if (notificationsEnabled) MaterialTheme.colorScheme.primary
                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                         modifier = Modifier.padding(end = 12.dp)
                     )
@@ -69,8 +68,8 @@ fun SettingsDialog(
                         checked = notificationsEnabled,
                         onCheckedChange = onToggleNotifications,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = GreenFistLast,
-                            checkedTrackColor = GreenFistLast.copy(alpha = 0.4f)
+                            checkedThumbColor = MaterialTheme.colorScheme.primary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                         )
                     )
                 }
@@ -78,7 +77,7 @@ fun SettingsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cerrar", color = GreenFistLast)
+                Text("Cerrar", color = MaterialTheme.colorScheme.primary)
             }
         }
     )

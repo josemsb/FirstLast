@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.appgrouplab.firstlast.R
-import com.appgrouplab.firstlast.ui.theme.HeaderGreen
+import com.appgrouplab.firstlast.ui.theme.LocalFirstLastColors
 
 /** Alto de la barra (logo + ajustes) y lo que se agrega cuando la cabecera está abierta. */
 private val TOOLBAR_HEIGHT: Dp = 56.dp
@@ -88,7 +88,7 @@ fun DashboardTopSection(
                         amplitude = lerp(40f, 0f, f)
                     )
                 )
-                .background(HeaderGreen)
+                .background(LocalFirstLastColors.current.header)
         )
         GameHeader(
             modifier = Modifier.align(Alignment.TopCenter),

@@ -8,4 +8,7 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
     <color name="window_background">#FFFFFFFF</color>
+    <color name="ad_background">#FFFFFFFF</color>
+    <color name="ad_headline">#FF212121</color>
+    <color name="ad_body">#FF757575</color>
 </resources>

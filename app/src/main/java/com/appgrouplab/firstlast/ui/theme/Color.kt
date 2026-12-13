@@ -19,3 +19,7 @@ val BottomTeamContent   = Color(0xFFB3261E)
 
 // Verde de la cabecera
 val HeaderGreen = Color(0xFF1E8E3E)
+
+// Modo oscuro
+val GreenFistLastDark = Color(0xFF7BD88A)
+val HeaderGreenDark   = Color(0xFF145F2B)

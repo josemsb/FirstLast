@@ -29,7 +29,7 @@ class GameViewModel(
 
     private companion object {
         const val AD_EVERY_N_REFRESHES = 3
-        const val MIN_SPLASH_MS = 3_000L
+        const val MIN_SPLASH_MS = 800L
         const val FIRST_AD_DELAY_MS = 3_000L
     }
 

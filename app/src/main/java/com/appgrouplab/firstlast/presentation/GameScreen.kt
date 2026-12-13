@@ -62,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appgrouplab.firstlast.data.GameError
 import com.appgrouplab.firstlast.model.League
-import com.appgrouplab.firstlast.ui.theme.GreenFistLast
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -200,8 +199,8 @@ private fun LeagueFilterRow(
             onClick  = { onSelect(null) },
             label    = { Text("Todas") },
             colors   = FilterChipDefaults.filterChipColors(
-                selectedContainerColor     = GreenFistLast,
-                selectedLabelColor         = Color.White
+                selectedContainerColor     = MaterialTheme.colorScheme.primary,
+                selectedLabelColor         = MaterialTheme.colorScheme.onPrimary
             )
         )
         leagues.forEach { league ->
@@ -210,8 +209,8 @@ private fun LeagueFilterRow(
                 onClick  = { onSelect(if (selectedLeagueKey == league.key) null else league.key) },
                 label    = { Text(league.name) },
                 colors   = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = GreenFistLast,
-                    selectedLabelColor     = Color.White
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor     = MaterialTheme.colorScheme.onPrimary
                 )
             )
         }
@@ -219,82 +218,7 @@ private fun LeagueFilterRow(
 }
 
 @Composable
-private fun LoadingScreen() {
-    val leagues = listOf(
-        "LaLiga", "Premier League", "Ligue 1", "Serie A", "Bundesliga",
-        "Liga 1", "Liga Profesional", "Brasileirão Serie A",
-        "Liga MX", "MLS", "Eredivisie", "Primeira Liga",
-        "Jupiler Pro League", "Superliga de Turquía",
-        "Campeonato Nacional", "Primera División",
-        "Categoría Primera A", "Serie A Ecuador"
-    )
-
-    var index by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(700)
-            index = (index + 1) % leagues.size
-        }
-    }
-
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val scale by pulse.animateFloat(
-        initialValue = 1f,
-        targetValue  = 1.15f,
-        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
-        label = "scale"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(28.dp),
-            modifier = Modifier.padding(horizontal = 36.dp)
-        ) {
-            Text(text = "⚽", fontSize = 56.sp, modifier = Modifier.scale(scale))
-
-            Text(
-                text = "Tu agente de IA en deportes",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = GreenFistLast,
-                textAlign = TextAlign.Center
-            )
-
-            Text(
-                text = "está buscando los partidos de las ligas...",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            AnimatedContent(
-                targetState = leagues[index],
-                transitionSpec = { fadeIn(tween(400)) togetherWith fadeOut(tween(400)) },
-                label = "leagueAnim"
-            ) { league ->
-                Text(
-                    text = "🏆 $league",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = GreenFistLast,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            CircularProgressIndicator(
-                color = GreenFistLast,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(36.dp)
-            )
-        }
-    }
-}
+private fun LoadingScreen() = LoadingSkeleton()
 
 @Composable
 private fun EmptyMatchesScreen() {
@@ -317,7 +241,7 @@ private fun EmptyMatchesScreen() {
                 text = "Sin partidos hoy",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = GreenFistLast,
+                color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center
             )
             Text(

@@ -35,23 +35,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.appgrouplab.firstlast.ui.theme.GreenFistLast
 import kotlinx.coroutines.launch
 
 private data class OnboardingPage(
-    val emoji: String,
+    val illustration: @Composable () -> Unit,
     val title: String,
     val description: String,
 )
 
 private val pages = listOf(
     OnboardingPage(
-        emoji       = "🏆 vs 🔻",
+        illustration = { StandingsIllustration() },
         title       = "Los primeros contra los últimos",
         description = "Solo te mostramos los partidos donde un equipo de la parte alta de la tabla se enfrenta a uno de la parte baja.\nLos duelos con más tensión, los que más importan."
     ),
     OnboardingPage(
-        emoji       = "🔔",
+        illustration = { NotificationIllustration() },
         title       = "Nunca te pierdas un partido",
         description = "Activa las notificaciones y te avisamos 1 hora antes de que empiece el partido para que no te pilles de sorpresa."
     ),
@@ -114,13 +113,13 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                     .padding(horizontal = 32.dp)
                     .height(52.dp),
                 shape  = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = GreenFistLast)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
                 Text(
                     text       = if (isLastPage) "¡Empezar!" else "Siguiente",
                     fontSize   = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    color      = Color.White
+                    color      = MaterialTheme.colorScheme.onPrimary
                 )
             }
         }
@@ -136,13 +135,13 @@ private fun OnboardingPageContent(page: OnboardingPage) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(text = page.emoji, fontSize = 72.sp, textAlign = TextAlign.Center)
-        Spacer(modifier = Modifier.height(32.dp))
+        page.illustration()
+        Spacer(modifier = Modifier.height(40.dp))
         Text(
             text       = page.title,
             style      = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            color      = GreenFistLast,
+            color      = MaterialTheme.colorScheme.primary,
             textAlign  = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(16.dp))
@@ -169,7 +168,7 @@ private fun DotsIndicator(count: Int, current: Int) {
                     .height(8.dp)
                     .width(width)
                     .clip(CircleShape)
-                    .background(if (index == current) GreenFistLast else MaterialTheme.colorScheme.outlineVariant)
+                    .background(if (index == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
             )
         }
     }
