@@ -17,7 +17,10 @@ import java.time.format.DateTimeFormatter
 
 class GameRepository {
 
-    private companion object { const val TAG = "GameRepository" }
+    private companion object {
+        const val TAG = "GameRepository"
+        const val DEFAULT_LEAGUE_SIZE = 20
+    }
 
     private val db = Firebase.firestore
 
@@ -30,6 +33,9 @@ class GameRepository {
 
             val teams       = teamsSnap.documents.associate { it.id to (it.getString("name") ?: it.id) }
             val tournaments = tournamentsSnap.documents.associate { it.id to (it.getString("name") ?: it.id) }
+            val leagueSizes = tournamentsSnap.documents.mapNotNull { doc ->
+                doc.getLong("size")?.toInt()?.let { doc.id to it }
+            }.toMap()
 
             // Inicio del día de hoy en la zona horaria del dispositivo
             val startOfToday = LocalDate.now(ZoneId.systemDefault())
@@ -53,6 +59,10 @@ class GameRepository {
                     val homePos      = doc.getLong("homePosition")?.toInt()     ?: return@mapNotNull null
                     val awayPos      = doc.getLong("visitingPosition")?.toInt() ?: return@mapNotNull null
                     val timestamp    = doc.getTimestamp("date")      ?: return@mapNotNull null
+                    // Tamaño de la liga: el que guardó el agente, luego el del torneo, si no 20
+                    val leagueSize   = doc.getLong("leagueSize")?.toInt()
+                        ?: leagueSizes[season]
+                        ?: DEFAULT_LEAGUE_SIZE
 
                     val leagueName = tournaments[season]  ?: season
                     val homeName   = teams[homeTeam]      ?: homeTeam
@@ -67,7 +77,7 @@ class GameRepository {
                         home        = TeamEntry(name = homeName, key = homeTeam, pos = homePos),
                         away        = TeamEntry(name = awayName, key = visitingTeam, pos = awayPos),
                         dateTimeIso = dateIso,
-                        leagueSize  = 20
+                        leagueSize  = leagueSize
                     )
                 } catch (e: Exception) {
                     Log.e(TAG, "Error al mapear documento ${doc.id}: ${e.message}")

@@ -1,7 +1,7 @@
 """
 Daily match filler.
 Lee ligas de Firestore "tournament" y equipos de "team".
-Por cada liga: 2 prompts a Gemini → standings → match Top5 vs Bottom5.
+Por cada liga: 2 prompts a Gemini → standings → partidos Top5 vs Bottom5.
 Escribe resultados en Firestore "game".
 """
 
@@ -132,7 +132,7 @@ def get_standings(client, league_name: str, today_str: str) -> list[dict] | None
         print(f"  ⚠️  Intento {attempt + 1} fallido para standings de {league_name}")
     return None
 
-# ── Prompt 2: partido del día ────────────────────────────────────────────────
+# ── Prompt 2: partidos del día ───────────────────────────────────────────────
 
 MATCH_PROMPT = """
 Fecha buscada: {today} ({today_readable}).
@@ -142,24 +142,23 @@ TOP 5 (primeros de la tabla): {top5}
 BOTTOM 5 (últimos de la tabla): {bottom5}
 
 Busca en sofascore.com o flashscore.com el fixture/calendario de {league_name}
-para el día {today}. Necesito un partido donde un equipo del TOP 5
+para el día {today}. Necesito TODOS los partidos donde un equipo del TOP 5
 juegue contra un equipo del BOTTOM 5 en esa fecha.
 
 REGLAS CRÍTICAS:
 1. La fuente DEBE mostrar el partido con fecha {today} — no otro día
-2. Si la fecha en la fuente es distinta de {today}, devuelve null
-3. Los equipos del resultado DEBEN estar exactamente en las listas de arriba
-4. Convierte el horario a UTC
-5. match_date debe ser la fecha EXACTA que figura en la fuente ({today})
+2. Si la fecha en la fuente es distinta de {today}, no lo incluyas
+3. Un equipo debe estar en TOP 5 y el otro en BOTTOM 5 (nunca dos del mismo grupo)
+4. Usa los nombres EXACTOS de las listas de arriba
+5. Convierte el horario a UTC
+6. match_date debe ser la fecha EXACTA que figura en la fuente ({today})
 
-Devuelve SOLO este JSON:
-{{"match": {{"home_name": "nombre exacto de la lista", "away_name": "nombre exacto de la lista", "time_utc": "HH:MM", "match_date": "{today}"}}}}
-o si no hay partido:
-{{"match": null}}
+Devuelve SOLO este JSON (lista vacía si no hay partidos):
+{{"matches": [{{"home_name": "nombre exacto de la lista", "away_name": "nombre exacto de la lista", "time_utc": "HH:MM", "match_date": "{today}"}}]}}
 """.strip()
 
-def find_match_today(client, league_name: str, top5: list, bottom5: list,
-                     today_str: str, today_readable: str) -> dict | None:
+def find_matches_today(client, league_name: str, top5: list, bottom5: list,
+                       today_str: str, today_readable: str) -> list[dict]:
     prompt = MATCH_PROMPT.format(
         league_name    = league_name,
         today          = today_str,
@@ -171,14 +170,24 @@ def find_match_today(client, league_name: str, top5: list, bottom5: list,
         raw = call_gemini(client, prompt)
         data = extract_json(raw)
         if data is not None:
-            match = data.get("match")
-            if match is None:
-                print(f"  ℹ️  Gemini respondió: sin partido para {league_name}")
-            return match
+            matches = data.get("matches")
+            if matches is None and data.get("match"):   # formato antiguo
+                matches = [data["match"]]
+            matches = [m for m in (matches or []) if isinstance(m, dict)]
+            if not matches:
+                print(f"  ℹ️  Gemini respondió: sin partidos para {league_name}")
+            return matches
         print(f"  ⚠️  Intento {attempt + 1} — respuesta no parseable: {raw[:200]}")
-    return None
+    return []
 
 # ── Validación y resolución de keys ──────────────────────────────────────────
+
+def find_entry(name: str, entries: list) -> dict | None:
+    norm = normalize(name or "")
+    for t in entries:
+        if normalize(t["team_name"]) == norm:
+            return t
+    return None
 
 def validate_and_resolve(match: dict, top5: list, bottom5: list,
                          team_keys: set, today_str: str) -> dict | None:
@@ -187,17 +196,23 @@ def validate_and_resolve(match: dict, top5: list, bottom5: list,
         print(f"  ❌ Fecha incorrecta: la IA devolvió partido del {match_date}, se busca {today_str}")
         return None
 
-    all_teams = {t["team_name"].lower(): t for t in top5 + bottom5}
+    home_name = match.get("home_name", "")
+    away_name = match.get("away_name", "")
 
-    home_entry = all_teams.get(match["home_name"].lower())
-    away_entry = all_teams.get(match["away_name"].lower())
+    home_top, home_bottom = find_entry(home_name, top5), find_entry(home_name, bottom5)
+    away_top, away_bottom = find_entry(away_name, top5), find_entry(away_name, bottom5)
 
-    if not home_entry or not away_entry:
-        print(f"  ❌ Equipos no encontrados en lista: '{match['home_name']}', '{match['away_name']}'")
+    # Regla: uno en TOP 5 y el otro en BOTTOM 5
+    if home_top and away_bottom:
+        home_entry, away_entry = home_top, away_bottom
+    elif home_bottom and away_top:
+        home_entry, away_entry = home_bottom, away_top
+    else:
+        print(f"  ❌ No cumple Top5 vs Bottom5: '{home_name}' vs '{away_name}'")
         return None
 
-    home_key = match_key(match["home_name"], team_keys) or normalize(match["home_name"])
-    away_key = match_key(match["away_name"], team_keys) or normalize(match["away_name"])
+    home_key = match_key(home_name, team_keys) or normalize(home_name)
+    away_key = match_key(away_name, team_keys) or normalize(away_name)
 
     return {
         "home_key": home_key,
@@ -209,7 +224,7 @@ def validate_and_resolve(match: dict, top5: list, bottom5: list,
 
 # ── Escritura en Firestore ────────────────────────────────────────────────────
 
-def write_game(db, league_key: str, game: dict, today_str: str):
+def write_game(db, league_key: str, game: dict, today_str: str, league_size: int):
     try:
         h, m = map(int, game["time_utc"].split(":"))
     except ValueError:
@@ -218,12 +233,15 @@ def write_game(db, league_key: str, game: dict, today_str: str):
     y, mo, d = map(int, today_str.split("-"))
     match_dt = datetime(y, mo, d, h, m, 0, tzinfo=timezone.utc)
 
-    db.collection("game").add({
+    # ID determinístico: si el script corre dos veces el mismo día no duplica
+    doc_id = f"{today_str}_{league_key}_{game['home_key']}_{game['away_key']}"
+    db.collection("game").document(doc_id).set({
         "season"          : league_key,
         "homeTeam"        : game["home_key"],
         "visitingTeam"    : game["away_key"],
         "homePosition"    : game["home_pos"],
         "visitingPosition": game["away_pos"],
+        "leagueSize"      : league_size,
         "date"            : match_dt,
     })
     print(f"  ✅ Guardado: {game['home_key']} ({game['home_pos']}) "
@@ -262,29 +280,33 @@ def main():
             print(f"  — Sin tabla disponible, omitiendo")
             continue
 
-        n       = len(standings)
+        n = len(standings)
+        if n < 10:
+            print(f"  — Tabla con {n} equipos: Top 5 y Bottom 5 se solapan, omitiendo")
+            continue
         top5    = standings[:5]
-        bottom5 = standings[max(0, n - 5):]
+        bottom5 = standings[n - 5:]
 
         print(f"  TOP 5   : {[t['team_name'] for t in top5]}")
         print(f"  BOTTOM 5: {[t['team_name'] for t in bottom5]}")
 
-        # Prompt 2 — partido del día
-        match = find_match_today(client, league_name, top5, bottom5,
-                                 today_str, today_readable)
-        if not match:
+        # Prompt 2 — partidos del día
+        matches = find_matches_today(client, league_name, top5, bottom5,
+                                     today_str, today_readable)
+        if not matches:
             print(f"  — Sin partido Top5 vs Bottom5 hoy")
             continue
 
-        print(f"  🔍 Partido encontrado: {match['home_name']} vs {match['away_name']}")
+        for match in matches:
+            print(f"  🔍 Partido encontrado: {match.get('home_name')} vs {match.get('away_name')}")
 
-        # Validar equipos contra listas enviadas + resolver keys de Firestore
-        resolved = validate_and_resolve(match, top5, bottom5, team_keys, today_str)
-        if not resolved:
-            continue
+            # Validar regla + resolver keys de Firestore
+            resolved = validate_and_resolve(match, top5, bottom5, team_keys, today_str)
+            if not resolved:
+                continue
 
-        write_game(db, league_key, resolved, today_str)
-        saved += 1
+            write_game(db, league_key, resolved, today_str, n)
+            saved += 1
 
     print(f"\n✅ Proceso completado — {saved} partido(s) guardado(s) para {today_str}")
 
