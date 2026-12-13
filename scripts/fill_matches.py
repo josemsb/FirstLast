@@ -138,15 +138,34 @@ Devuelve SOLO este JSON sin texto adicional:
 }}
 """.strip()
 
+def clean_standings(rows) -> list[dict] | None:
+    """Deja la tabla con posiciones enteras 1..n en orden; None si no es coherente."""
+    if not isinstance(rows, list):
+        return None
+    out = []
+    for r in rows:
+        if not isinstance(r, dict) or not r.get("team_name"):
+            return None
+        try:
+            pos = int(str(r.get("pos")).strip().rstrip("."))
+        except ValueError:
+            return None
+        out.append({"pos": pos, "team_name": str(r["team_name"])})
+    out.sort(key=lambda r: r["pos"])
+    if [r["pos"] for r in out] != list(range(1, len(out) + 1)):
+        return None   # posiciones repetidas o con huecos
+    return out
+
 def get_standings(client, league_name: str, today_str: str,
                   standings_hint: str = "") -> list[dict] | None:
     hint = f"\nIMPORTANTE: usa {standings_hint}." if standings_hint else ""
     prompt = STANDINGS_PROMPT.format(league_name=league_name, today=today_str, hint=hint)
     for attempt in range(2):
         data = extract_json(call_gemini(client, prompt))
-        if data and "standings" in data and len(data["standings"]) >= 8:
-            print(f"  📊 Tabla obtenida ({len(data['standings'])} equipos) — {data.get('source_url','')}")
-            return data["standings"]
+        standings = clean_standings(data.get("standings")) if data else None
+        if standings and len(standings) >= 8:
+            print(f"  📊 Tabla obtenida ({len(standings)} equipos) — {data.get('source_url','')}")
+            return standings
         print(f"  ⚠️  Intento {attempt + 1} fallido para standings de {league_name}")
     return None
 
@@ -311,7 +330,9 @@ def main():
         n = len(standings)
         expected = league_data.get("size")
         if expected and n != expected:
-            print(f"  ⚠️  La tabla tiene {n} equipos y la liga {expected}: revisa standingsHint")
+            # Una tabla incompleta convierte equipos de mitad de tabla en "últimos"
+            print(f"  ❌ La tabla tiene {n} equipos y la liga {expected}: omitiendo (revisa standingsHint)")
+            continue
         k = top_bottom_count(n, league_data.get("topBottomCount"))
         if 2 * k > n:
             print(f"  — Tabla con {n} equipos: primeros y últimos se solapan, omitiendo")
