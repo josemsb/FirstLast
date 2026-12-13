@@ -159,7 +159,8 @@ def main():
     unassigned = []
     for tid, data in teams.items():
         update = {}
-        league = league_of.get(tid)
+        # el mapa manda; si el equipo no está en él, se respeta la liga ya guardada
+        league = league_of.get(tid) or (data.get("tournament") if data.get("tournament") in tournaments else None)
         if league is None:
             unassigned.append(tid)
         else:
@@ -192,7 +193,7 @@ def main():
 
     print("\nEquipos por liga en Firestore (vs tamaño real):")
     for lid in sorted(tournaments):
-        n = sum(1 for t in teams if league_of.get(t) == lid)
+        n = sum(1 for t, d in teams.items() if (league_of.get(t) or d.get("tournament")) == lid)
         flag = "" if n >= LEAGUE_SIZES[lid] else "  ← faltan equipos"
         print(f"  {lid:18} {n:3} / {LEAGUE_SIZES[lid]}{flag}")
 
