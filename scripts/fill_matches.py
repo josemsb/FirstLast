@@ -265,9 +265,15 @@ def main():
     tournaments = {doc.id: doc.to_dict() for doc in db.collection("tournament").stream()}
     print(f"🏆 Ligas en Firestore: {list(tournaments.keys())}")
 
-    # Leer equipos desde Firestore (solo los IDs para el match)
-    team_keys = {doc.id for doc in db.collection("team").stream()}
-    print(f"👥 Equipos en Firestore: {len(team_keys)}\n")
+    # Leer equipos desde Firestore: IDs de todos y agrupados por liga
+    all_team_keys = set()
+    teams_by_league: dict[str, set] = {}
+    for doc in db.collection("team").stream():
+        all_team_keys.add(doc.id)
+        league = (doc.to_dict() or {}).get("tournament")
+        if league:
+            teams_by_league.setdefault(league, set()).add(doc.id)
+    print(f"👥 Equipos en Firestore: {len(all_team_keys)}\n")
 
     saved = 0
     for league_key, league_data in tournaments.items():
@@ -286,6 +292,12 @@ def main():
             continue
         top5    = standings[:5]
         bottom5 = standings[n - 5:]
+
+        # Los nombres se buscan primero entre los equipos de la liga
+        team_keys = teams_by_league.get(league_key) or all_team_keys
+        missing = [t["team_name"] for t in standings if not match_key(t["team_name"], team_keys)]
+        if missing:
+            print(f"  ⚠️  Equipos de la tabla que no están en Firestore: {missing}")
 
         print(f"  TOP 5   : {[t['team_name'] for t in top5]}")
         print(f"  BOTTOM 5: {[t['team_name'] for t in bottom5]}")
