@@ -17,7 +17,13 @@ class NotificationPreferences(context: Context) {
             if (value == null) remove(KEY_FAVORITE_LEAGUES) else putStringSet(KEY_FAVORITE_LEAGUES, value)
         }.apply()
 
+    /** Partidos que este teléfono ya reportó como errados (para no reportarlos dos veces). */
+    var reportedGames: Set<String>
+        get() = prefs.getStringSet(KEY_REPORTED_GAMES, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_REPORTED_GAMES, value).apply()
+
     companion object {
+        private const val KEY_REPORTED_GAMES = "reported_games"
         private const val KEY_NOTIFICATIONS = "notifications_enabled"
         private const val KEY_FAVORITE_LEAGUES = "favorite_leagues"
     }

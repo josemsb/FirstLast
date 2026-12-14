@@ -1,0 +1,30 @@
+rules_version = '2';
+
+// Reglas de Firestore de FirstLast. No se aplican solas: se publican en
+// Firebase Console → Firestore Database → Reglas (o con `firebase deploy --only firestore:rules`).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Datos públicos de la app: solo lectura. Escribe únicamente el administrador
+    // (scripts con la cuenta de servicio, que no pasan por estas reglas).
+    match /game/{id}       { allow read: if true; }
+    match /team/{id}       { allow read: if true; }
+    match /tournament/{id} { allow read: if true; }
+
+    // Reportes de "partido errado": la app solo puede crearlos; nadie los lee,
+    // cambia ni borra desde la app (los revisa scripts/reportes.py).
+    match /report/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['gameId', 'comment', 'createdAt', 'appVersion'])
+        && request.resource.data.keys().hasAll(['gameId', 'comment', 'createdAt'])
+        && request.resource.data.gameId is string
+        && request.resource.data.gameId.size() > 0
+        && request.resource.data.gameId.size() <= 120
+        && exists(/databases/$(database)/documents/game/$(request.resource.data.gameId))
+        && request.resource.data.comment is string
+        && request.resource.data.comment.size() <= 300
+        && request.resource.data.createdAt == request.time
+        && (!('appVersion' in request.resource.data) || (request.resource.data.appVersion is string
+            && request.resource.data.appVersion.size() <= 20));
+    }
+  }
+}
