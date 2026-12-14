@@ -19,6 +19,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -43,10 +46,15 @@ import com.appgrouplab.firstlast.model.FavoriteLeagues
 import com.appgrouplab.firstlast.model.League
 import com.appgrouplab.firstlast.ui.theme.LocalFirstLastColors
 
-/** Página "Mis ligas": qué ligas ve el usuario al abrir la app y de cuáles recibe avisos. */
+/**
+ * Configuración en una sola pantalla: avisos de partidos y "Mis ligas"
+ * (qué ligas ve el usuario al abrir la app y de cuáles recibe avisos).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MyLeaguesScreen(
+fun SettingsScreen(
+    notificationsEnabled: Boolean,
+    onToggleNotifications: (Boolean) -> Unit,
     leagues: List<League>,
     favoriteLeagues: Set<String>?,
     onToggleLeague: (key: String, checked: Boolean) -> Unit,
@@ -60,7 +68,7 @@ fun MyLeaguesScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Mis ligas", fontWeight = FontWeight.Bold) },
+                title = { Text("Configuración", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
@@ -84,6 +92,9 @@ fun MyLeaguesScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            item(key = "notif_title") { SectionTitle("Notificaciones") }
+            item(key = "notif") { NotificationsCard(notificationsEnabled, onToggleNotifications) }
+            item(key = "leagues_title") { SectionTitle("Mis ligas", Modifier.padding(top = 16.dp)) }
             item(key = "intro") { Intro() }
             item(key = "count") {
                 Row(
@@ -119,6 +130,62 @@ fun MyLeaguesScreen(
 }
 
 @Composable
+private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun NotificationsCard(enabled: Boolean, onToggle: (Boolean) -> Unit) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(value = enabled, role = Role.Switch, onValueChange = onToggle)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Notifications,
+                contentDescription = null,
+                tint = if (enabled) MaterialTheme.colorScheme.primary
+                       else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                modifier = Modifier.padding(end = 14.dp)
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Avisos de partidos",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "1 hora antes de cada partido de Mis ligas",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = null,   // lo maneja la fila completa
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.primary,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                )
+            )
+        }
+    }
+}
+
+@Composable
 private fun Intro() {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -132,7 +199,7 @@ private fun Intro() {
                 color = LocalFirstLastColors.current.topContent
             )
             Bullet("📋", "Al abrir la app verás solo los partidos de estas ligas, en el filtro ⭐ Mis ligas. Con \"Todas\" ves el resto cuando quieras.")
-            Bullet("🔔", "Solo te avisaremos 1 hora antes de los partidos de estas ligas.")
+            Bullet("🔔", "Si tienes los avisos activados, solo te avisaremos de los partidos de estas ligas.")
         }
     }
 }
