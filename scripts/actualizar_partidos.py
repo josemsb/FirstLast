@@ -13,7 +13,8 @@ medio y sin que un equipo juegue dos veces. Cuando la próxima fecha empieza en
   4. anota la fecha como publicada en tournament.<liga>.fechaPublicada.
 
 Los demás días no pide la tabla: solo revisa si un partido ya publicado cambió
-de hora o se postergó.
+de hora o se postergó, y guarda el marcador final de los que ya se jugaron
+(homeScore, visitingScore, status = "final") para la sección de resultados.
 
 Lo que no puede resolver solo (liga en fase final o por zonas, equipo sin
 vincular, ESPN caído) queda como excepción en el reporte, para que Claude lo
@@ -87,13 +88,26 @@ class Skip(Exception):
 def parse_event(ev: dict) -> dict:
     comp = ev["competitions"][0]
     side = {c["homeAway"]: c["team"] for c in comp["competitors"]}
-    status = ev["status"]["type"].get("name", "")
+    score = {c["homeAway"]: c.get("score") for c in comp["competitors"]}
+    status_type = ev["status"]["type"]
+    status = status_type.get("name", "")
+    postponed = status in ("STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED", "STATUS_ABANDONED")
+    finished = bool(status_type.get("completed")) and not postponed
     return {
         "id": ev["id"],
         "kickoff": datetime.fromisoformat(ev["date"].replace("Z", "+00:00")),
         "home": side["home"], "away": side["away"],
-        "postponed": status in ("STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED"),
+        "postponed": postponed,
+        # Marcador final, solo si el partido terminó y ESPN trae los dos goles
+        "result": (to_int(score.get("home")), to_int(score.get("away"))) if finished else None,
     }
+
+
+def to_int(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def espn_events(code: str, today: date) -> list[dict]:
@@ -226,8 +240,8 @@ def publish_round(db, league_id, league, rnd, team_by_espn, teams, today, now, p
     return len(games)
 
 
-def check_published(db, league_id, published_docs, events, team_by_espn, prueba, log):
-    """Ajusta los partidos ya publicados si cambiaron de hora o se postergaron."""
+def check_published(db, league_id, published_docs, events, team_by_espn, prueba, log, entry):
+    """Ajusta los partidos ya publicados: cambios de hora, postergaciones y marcador final."""
     by_pair = {(team_by_espn.get(e["home"]["id"]), team_by_espn.get(e["away"]["id"])): e for e in events}
     for d in published_docs:
         g = d.to_dict() or {}
@@ -238,6 +252,15 @@ def check_published(db, league_id, published_docs, events, team_by_espn, prueba,
             log(f"🗑️  postergado, se quita: {d.id}")
             if not prueba:
                 d.reference.delete()
+        elif ev["result"] is not None:
+            hs, vs = ev["result"]
+            if hs is None or vs is None:
+                log(f"⚠️  terminó pero ESPN no trae el marcador: {d.id}")
+            elif (g.get("status"), g.get("homeScore"), g.get("visitingScore")) != ("final", hs, vs):
+                log(f"🏁 resultado: {d.id} {hs}-{vs}")
+                entry.setdefault("resultados", []).append(f"{d.id} {hs}-{vs}")
+                if not prueba:
+                    d.reference.update({"homeScore": hs, "visitingScore": vs, "status": "final"})
         elif g.get("date") and abs((g["date"] - ev["kickoff"]).total_seconds()) >= 60:
             log(f"🕑 cambió de hora: {d.id} → {ev['kickoff'].astimezone(TZ):%d/%m %H:%M}")
             if not prueba:
@@ -272,8 +295,9 @@ def main():
     if args.liga:
         tournaments = {k: v for k, v in tournaments.items() if k in args.liga}
     teams = {d.id: d.to_dict() for d in db.collection("team").stream()}
-    start_today = datetime.combine(today, datetime.min.time(), TZ)
-    upcoming = list(db.collection("game").where(filter=FieldFilter("date", ">=", start_today)).stream())
+    # Los de hoy en adelante (horarios) y los de los últimos días (marcador final)
+    since = datetime.combine(today - timedelta(days=LOOK_BACK_DAYS), datetime.min.time(), TZ)
+    published = list(db.collection("game").where(filter=FieldFilter("date", ">=", since)).stream())
 
     print(f"📅 {today:%d/%m/%Y}: se publican las fechas que empiezan hasta el "
           f"{(horizon - timedelta(days=1)):%d/%m}{' — PRUEBA, no se escribe nada' if args.prueba else ''}\n")
@@ -296,9 +320,9 @@ def main():
             except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as e:
                 raise Skip(f"ESPN no respondió los partidos: {e}")
 
-            # 1) Partidos ya publicados: cambios de hora y postergaciones
-            check_published(db, league_id, [d for d in upcoming if (d.to_dict() or {}).get("season") == league_id],
-                            events, team_by_espn, args.prueba, log)
+            # 1) Partidos ya publicados: cambios de hora, postergaciones y resultados
+            check_published(db, league_id, [d for d in published if (d.to_dict() or {}).get("season") == league_id],
+                            events, team_by_espn, args.prueba, log, entry)
 
             # 2) ¿Hay una fecha por publicar?
             published_until = league.get("fechaPublicada")   # inicio de la última fecha publicada

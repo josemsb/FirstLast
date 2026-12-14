@@ -3,6 +3,7 @@ package com.appgrouplab.firstlast.data
 import android.util.Log
 import com.appgrouplab.firstlast.model.Game
 import com.appgrouplab.firstlast.model.League
+import com.appgrouplab.firstlast.model.Score
 import com.appgrouplab.firstlast.model.TeamEntry
 import com.appgrouplab.firstlast.model.TopBottomRule
 import com.google.firebase.Firebase
@@ -21,10 +22,12 @@ import java.time.ZoneId
 
 class GameRepository {
 
-    private companion object {
-        const val TAG = "GameRepository"
-        const val DEFAULT_LEAGUE_SIZE = 20
-        const val WHERE_IN_LIMIT = 30   // máximo de valores por consulta whereIn
+    companion object {
+        private const val TAG = "GameRepository"
+        private const val DEFAULT_LEAGUE_SIZE = 20
+        private const val WHERE_IN_LIMIT = 30   // máximo de valores por consulta whereIn
+        /** Días hacia atrás que se muestran resultados. */
+        const val RESULT_DAYS = 3L
     }
 
     private val db = Firebase.firestore
@@ -41,10 +44,14 @@ class GameRepository {
                 tournamentsCache = fresh.takeIf { m -> m.values.none { it.metadata.isFromCache } }
             }
 
-    /** Partidos desde el inicio de hoy (zona horaria del dispositivo), ordenados por hora. */
-    suspend fun getUpcomingMatches(): GameState = try {
+    /**
+     * Partidos desde hace [RESULT_DAYS] días (zona horaria del dispositivo), ordenados por hora.
+     * Los ya jugados traen [Game.score]; separar próximos y resultados le toca al ViewModel.
+     */
+    suspend fun getMatches(): GameState = try {
         coroutineScope {
-            val startOfToday = LocalDate.now(ZoneId.systemDefault())
+            val since = LocalDate.now(ZoneId.systemDefault())
+                .minusDays(RESULT_DAYS)
                 .atStartOfDay(ZoneId.systemDefault())
                 .toInstant()
 
@@ -52,7 +59,7 @@ class GameRepository {
             val cached = tournamentsCache
             val tournamentsJob = async { cached ?: fetchTournaments() }
             val gamesSnap = db.collection("game")
-                .whereGreaterThanOrEqualTo("date", Timestamp(startOfToday.epochSecond, 0))
+                .whereGreaterThanOrEqualTo("date", Timestamp(since.epochSecond, 0))
                 .get()
                 .await()
 
@@ -150,8 +157,17 @@ class GameRepository {
             away       = teams.entry(visitingTeam, awayPos),
             kickoff    = Instant.ofEpochSecond(timestamp.seconds, timestamp.nanoseconds.toLong()),
             leagueSize = leagueSize,
-            topBottomCount = topBottomCount
+            topBottomCount = topBottomCount,
+            score      = readScore()
         )
+    }
+
+    /** Marcador final que guarda el script de actualización; null si aún no está. */
+    private fun DocumentSnapshot.readScore(): Score? {
+        if (getString("status") != "final") return null
+        val home = getLong("homeScore")?.toInt() ?: return null
+        val away = getLong("visitingScore")?.toInt() ?: return null
+        return Score(home, away)
     }
 
     private fun Map<String, DocumentSnapshot>.entry(teamId: String, pos: Int): TeamEntry {

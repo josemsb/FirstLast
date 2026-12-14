@@ -24,16 +24,23 @@ import java.util.Locale
 private val SPANISH = Locale.forLanguageTag("es-ES")
 private val DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", SPANISH)
 
-/** Lista de partidos agrupada por día, con encabezado fijo por fecha. */
+/**
+ * Lista de partidos agrupada por día, con encabezado fijo por fecha.
+ * [newestFirst] ordena los días del más reciente al más antiguo (resultados).
+ * [header] va arriba de todo, si se pasa.
+ */
 @Composable
 fun MatchList(
     games: List<Game>,
     contentPadding: PaddingValues,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    newestFirst: Boolean = false,
+    header: (@Composable () -> Unit)? = null
 ) {
     val zone = ZoneId.systemDefault()
-    val byDay = remember(games) {
-        games.groupBy { it.kickoff.atZone(zone).toLocalDate() }.toSortedMap()
+    val byDay = remember(games, newestFirst) {
+        games.groupBy { it.kickoff.atZone(zone).toLocalDate() }
+            .toSortedMap(if (newestFirst) compareByDescending { it } else naturalOrder())
     }
     val today = LocalDate.now(zone)
 
@@ -44,6 +51,7 @@ fun MatchList(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (header != null) item(key = "header") { header() }
         byDay.forEach { (day, dayGames) ->
             stickyHeader(key = "day_$day") {
                 DayHeader(day, today)
@@ -61,6 +69,7 @@ private fun DayHeader(day: LocalDate, today: LocalDate) {
     val title = when (day) {
         today -> "Hoy · $date"
         today.plusDays(1) -> "Mañana · $date"
+        today.minusDays(1) -> "Ayer · $date"
         else -> date
     }
     Text(

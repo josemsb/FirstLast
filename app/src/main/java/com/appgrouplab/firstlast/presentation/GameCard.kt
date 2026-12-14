@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appgrouplab.firstlast.model.Game
+import com.appgrouplab.firstlast.model.MatchOutcome
 import com.appgrouplab.firstlast.model.TeamEntry
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -37,6 +38,7 @@ fun GameCard(game: Game, modifier: Modifier = Modifier) {
     val time = remember(game.kickoff) {
         game.kickoff.atZone(ZoneId.systemDefault()).format(TIME_FORMAT)
     }
+    val outcome = remember(game) { MatchOutcome.of(game) }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -59,25 +61,44 @@ fun GameCard(game: Game, modifier: Modifier = Modifier) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = time,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                if (outcome != null) {
+                    OutcomeBadge(outcome)
+                } else {
+                    Text(
+                        text = time,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             Spacer(Modifier.height(12.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TeamColumn(game.home, game.topBottomCount, Modifier.weight(1f))
-                Text(
-                    text = "vs",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
+                val score = game.score
+                if (score != null) {
+                    Text(
+                        text = "${score.home} - ${score.away}",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .semantics {
+                                contentDescription = "${game.home.name} ${score.home}, ${game.away.name} ${score.away}"
+                            }
+                    )
+                } else {
+                    Text(
+                        text = "vs",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
                 TeamColumn(game.away, game.topBottomCount, Modifier.weight(1f))
             }
         }
@@ -121,5 +142,26 @@ private fun PositionBadge(position: Int, isTop: Boolean) {
             .background(container, RoundedCornerShape(50))
             .padding(horizontal = 10.dp, vertical = 2.dp)
             .semantics { contentDescription = description }
+    )
+}
+
+/** Etiqueta del resultado: sorpresa, resistió o cumplió (visto desde el de abajo). */
+@Composable
+private fun OutcomeBadge(outcome: MatchOutcome) {
+    val colors = LocalFirstLastColors.current
+    val (text, container, content) = when (outcome) {
+        MatchOutcome.UPSET    -> Triple("😱 Sorpresa", colors.bottomContainer, colors.bottomContent)
+        MatchOutcome.HELD     -> Triple("🛡️ Resistió", MaterialTheme.colorScheme.secondaryContainer,
+                                        MaterialTheme.colorScheme.onSecondaryContainer)
+        MatchOutcome.EXPECTED -> Triple("✅ Cumplió", colors.topContainer, colors.topContent)
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        color = content,
+        modifier = Modifier
+            .background(container, RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 3.dp)
     )
 }

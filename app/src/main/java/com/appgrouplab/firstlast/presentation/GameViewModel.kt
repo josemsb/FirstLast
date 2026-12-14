@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
 
 class GameViewModel(
     application: Application,
@@ -51,7 +53,8 @@ class GameViewModel(
     private val _showAd = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val showAd: SharedFlow<Unit> = _showAd.asSharedFlow()
 
-    private var allGames: List<Game> = emptyList()
+    private var allGames: List<Game> = emptyList()      // próximos
+    private var allResults: List<Game> = emptyList()    // ya jugados, con marcador
     private var isFirstLoad = true
     private var refreshCount = 0
     private var loadJob: Job? = null
@@ -79,7 +82,7 @@ class GameViewModel(
             if (isRefresh) _isRefreshing.value = true else _uiState.value = GameUiState.Loading
             val startedAt = System.currentTimeMillis()
 
-            val state = repository.getUpcomingMatches()
+            val state = repository.getMatches()
 
             // La pantalla de carga se muestra un mínimo de tiempo (solo en la carga inicial)
             if (!isRefresh) {
@@ -89,7 +92,13 @@ class GameViewModel(
 
             when (state) {
                 is GameState.Success -> {
-                    allGames = state.games.filter(::isTopVsBottom)
+                    val startOfToday = LocalDate.now(ZoneId.systemDefault())
+                        .atStartOfDay(ZoneId.systemDefault()).toInstant()
+                    val valid = state.games.filter(::isTopVsBottom)
+                    // Próximos: desde hoy y sin marcador. Los de días pasados que aún no
+                    // tienen marcador (se registra a la mañana siguiente) no se muestran
+                    allGames = valid.filter { it.score == null && !it.kickoff.isBefore(startOfToday) }
+                    allResults = valid.filter { it.score != null }.sortedByDescending { it.kickoff }
                     if (notificationPreferences.notificationsEnabled) {
                         notificationScheduler.scheduleAll(allGames)
                     }
@@ -109,12 +118,12 @@ class GameViewModel(
 
     /** Publica la lista respetando la liga seleccionada. */
     private fun publishGames() {
-        val leagues = allGames.map { it.league }.distinctBy { it.key }
+        val leagues = (allGames + allResults).map { it.league }.distinctBy { it.key }
         // Si la liga elegida ya no tiene partidos, se vuelve a "Todas"
         val key = _selectedLeague.value?.takeIf { k -> leagues.any { it.key == k } }
         _selectedLeague.value = key
-        val visible = if (key == null) allGames else allGames.filter { it.league.key == key }
-        _uiState.value = GameUiState.Success(visible, leagues)
+        fun List<Game>.ofLeague() = if (key == null) this else filter { it.league.key == key }
+        _uiState.value = GameUiState.Success(allGames.ofLeague(), allResults.ofLeague(), leagues)
     }
 
     private fun maybeShowAd(isRefresh: Boolean, success: Boolean) {

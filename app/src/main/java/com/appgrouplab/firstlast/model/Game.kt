@@ -10,8 +10,12 @@ data class Game(
     val kickoff: Instant = Instant.EPOCH,
     val leagueSize: Int = 20,
     /** Cuántos equipos cuentan como primeros y como últimos en esta liga. */
-    val topBottomCount: Int = 5
+    val topBottomCount: Int = 5,
+    /** Marcador final; null mientras el partido no se jugó o no se registró. */
+    val score: Score? = null
 )
+
+data class Score(val home: Int, val away: Int)
 
 data class League(
     val name: String = "",
