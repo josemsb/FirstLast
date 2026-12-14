@@ -1,6 +1,7 @@
 package com.appgrouplab.firstlast.presentation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,14 +35,16 @@ import java.time.format.DateTimeFormatter
 private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
-fun GameCard(game: Game, modifier: Modifier = Modifier) {
+fun GameCard(game: Game, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val time = remember(game.kickoff) {
         game.kickoff.atZone(ZoneId.systemDefault()).format(TIME_FORMAT)
     }
     val outcome = remember(game) { MatchOutcome.of(game) }
 
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClickLabel = "Ver detalle", onClick = onClick) else Modifier),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -128,7 +131,7 @@ private fun TeamColumn(team: TeamEntry, topBottomCount: Int, modifier: Modifier 
 
 /** Puesto en la tabla: verde si es de los primeros, rojo si es de los últimos. */
 @Composable
-private fun PositionBadge(position: Int, isTop: Boolean) {
+internal fun PositionBadge(position: Int, isTop: Boolean) {
     val (container, content) =
         if (isTop) LocalFirstLastColors.current.topContainer to LocalFirstLastColors.current.topContent else LocalFirstLastColors.current.bottomContainer to LocalFirstLastColors.current.bottomContent
     val description = if (isTop) "Puesto $position, parte alta de la tabla"
@@ -147,7 +150,7 @@ private fun PositionBadge(position: Int, isTop: Boolean) {
 
 /** Etiqueta del resultado: sorpresa, resistió o cumplió (visto desde el de abajo). */
 @Composable
-private fun OutcomeBadge(outcome: MatchOutcome) {
+internal fun OutcomeBadge(outcome: MatchOutcome) {
     val colors = LocalFirstLastColors.current
     val (text, container, content) = when (outcome) {
         MatchOutcome.UPSET    -> Triple("😱 Sorpresa", colors.bottomContainer, colors.bottomContent)

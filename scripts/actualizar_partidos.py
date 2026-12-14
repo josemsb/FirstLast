@@ -9,7 +9,9 @@ medio y sin que un equipo juegue dos veces. Cuando la próxima fecha empieza en
   1. toma la tabla (la del cierre de la fecha anterior: entre fechas no se juega),
   2. aplica la regla "primeros contra últimos" (25 %, igual que la app) a todos
      los partidos de esa fecha,
-  3. los guarda en Firestore ("game") con esas posiciones, que ya no cambian, y
+  3. los guarda en Firestore ("game") con esas posiciones, que ya no cambian, más
+     la foto de la tabla de cada equipo (puntos, G-E-P, goles, zona) y el estadio,
+     para la ficha del duelo, y
   4. anota la fecha como publicada en tournament.<liga>.fechaPublicada.
 
 Los demás días no pide la tabla: solo revisa si un partido ya publicado cambió
@@ -98,6 +100,7 @@ def parse_event(ev: dict) -> dict:
         "kickoff": datetime.fromisoformat(ev["date"].replace("Z", "+00:00")),
         "home": side["home"], "away": side["away"],
         "postponed": postponed,
+        "venue": (comp.get("venue") or {}).get("fullName"),
         # Marcador final, solo si el partido terminó y ESPN trae los dos goles
         "result": (to_int(score.get("home")), to_int(score.get("away"))) if finished else None,
     }
@@ -146,9 +149,8 @@ def split_rounds(events: list[dict]) -> list[list[dict]]:
 
 # ── Tabla ────────────────────────────────────────────────────────────────────
 
-def espn_standings(code: str, team_by_espn: dict) -> list[str]:
-    """Lista de team_id en orden de posición."""
-    data = get_json(f"{ESPN}/v2/sports/soccer/{code}/standings")
+def espn_standings(data: dict, team_by_espn: dict) -> list[str]:
+    """Lista de team_id en orden de posición (data: respuesta de /standings)."""
     groups = data.get("children") or []
     if len(groups) != 1:
         names = ", ".join(g.get("name", "?") for g in groups)
@@ -167,6 +169,33 @@ def espn_standings(code: str, team_by_espn: dict) -> list[str]:
     if [r for r, _ in rows] != list(range(1, len(rows) + 1)):
         raise Skip("posiciones de la tabla repetidas o con huecos")
     return [tid for _, tid in rows]
+
+
+def espn_team_stats(data: dict, team_by_espn: dict) -> dict:
+    """Foto de la tabla por team_id: puntos, partidos, G-E-P, goles y zona.
+    La zona solo se guarda con un único grupo: en una tabla por grupos no dice lo que
+    se juega en la tabla anual."""
+    groups = data.get("children") or []
+    out = {}
+    for g in groups:
+        for e in g["standings"]["entries"]:
+            tid = team_by_espn.get(e["team"]["id"])
+            if not tid:
+                continue
+            st = {s["name"]: s.get("value") for s in e["stats"]}
+            def num(k):
+                v = st.get(k)
+                return int(v) if isinstance(v, (int, float)) else None
+            row = {"points": num("points"), "played": num("gamesPlayed"), "wins": num("wins"),
+                   "draws": num("ties"), "losses": num("losses"),
+                   "goalsFor": num("pointsFor"), "goalsAgainst": num("pointsAgainst")}
+            row = {k: v for k, v in row.items() if v is not None}
+            zone = (e.get("note") or {}).get("description")
+            if zone and len(groups) == 1:
+                row["zone"] = zone
+            if row:
+                out[tid] = row
+    return out
 
 
 def manual_standings(league_id: str, today: date, known: set) -> list[str] | None:
@@ -203,8 +232,11 @@ def publish_round(db, league_id, league, rnd, team_by_espn, teams, today, now, p
     known = {tid for tid, t in teams.items() if t.get("tournament") == league_id}
     standings = manual_standings(league_id, today, known)
     fuente = "tabla manual"
+    stats = {}   # con tabla manual no hay foto de la tabla: los números de ESPN son de otra tabla
     if standings is None:
-        standings = espn_standings(league["espnLeague"], team_by_espn)
+        data = get_json(f"{ESPN}/v2/sports/soccer/{league['espnLeague']}/standings")
+        standings = espn_standings(data, team_by_espn)
+        stats = espn_team_stats(data, team_by_espn)
         fuente = "ESPN"
     n = len(standings)
     if league.get("size") and n != league["size"]:
@@ -223,18 +255,26 @@ def publish_round(db, league_id, league, rnd, team_by_espn, teams, today, now, p
         if h not in pos or a not in pos:
             raise Skip(f"{teams[h if h not in pos else a]['name']} juega pero no está en la tabla ({fuente})")
         if is_top_vs_bottom(pos[h], pos[a], n, k):
-            games.append((h, a, f["kickoff"]))
+            games.append((h, a, f["kickoff"], f.get("venue")))
 
-    for h, a, ko in games:
+    for h, a, ko, venue in games:
         local = ko.astimezone(TZ)
         log(f"✅ {teams[h]['name']} ({pos[h]}.º) vs {teams[a]['name']} ({pos[a]}.º) — {when(ko)}")
         entry["partidos"].append(f"{teams[h]['name']} ({pos[h]}) vs {teams[a]['name']} ({pos[a]}) {local:%d/%m %H:%M}")
         if not prueba:
-            db.collection("game").document(doc_id(league_id, h, a, ko)).set({
+            doc = {
                 "season": league_id, "homeTeam": h, "visitingTeam": a,
                 "homePosition": pos[h], "visitingPosition": pos[a],
                 "leagueSize": n, "topBottomCount": k, "date": ko,
-            })
+            }
+            # Para la ficha del duelo; si falta algo, la app oculta esa parte
+            if stats.get(h):
+                doc["homeStats"] = stats[h]
+            if stats.get(a):
+                doc["visitingStats"] = stats[a]
+            if venue:
+                doc["venue"] = venue
+            db.collection("game").document(doc_id(league_id, h, a, ko)).set(doc)
     if not games:
         log(f"— {len(rnd)} partido(s) en la fecha, ninguno de primeros contra últimos")
     return len(games)

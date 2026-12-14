@@ -12,8 +12,26 @@ data class Game(
     /** Cuántos equipos cuentan como primeros y como últimos en esta liga. */
     val topBottomCount: Int = 5,
     /** Marcador final; null mientras el partido no se jugó o no se registró. */
-    val score: Score? = null
+    val score: Score? = null,
+    /** Foto de la tabla de cada equipo al publicar el partido; null si no se guardó. */
+    val homeStats: TeamStats? = null,
+    val awayStats: TeamStats? = null,
+    val venue: String? = null
 )
+
+/** Números de un equipo en la tabla. [zone] es el texto de ESPN (p. ej. "Relegation"). */
+data class TeamStats(
+    val points: Int,
+    val played: Int,
+    val wins: Int,
+    val draws: Int,
+    val losses: Int,
+    val goalsFor: Int,
+    val goalsAgainst: Int,
+    val zone: String? = null
+) {
+    val goalDifference: Int get() = goalsFor - goalsAgainst
+}
 
 data class Score(val home: Int, val away: Int)
 
