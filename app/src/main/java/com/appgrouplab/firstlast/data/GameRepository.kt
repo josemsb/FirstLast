@@ -4,6 +4,7 @@ import android.util.Log
 import com.appgrouplab.firstlast.model.Game
 import com.appgrouplab.firstlast.model.League
 import com.appgrouplab.firstlast.model.Score
+import com.appgrouplab.firstlast.model.TeamStats
 import com.appgrouplab.firstlast.model.TeamEntry
 import com.appgrouplab.firstlast.model.TopBottomRule
 import com.google.firebase.Firebase
@@ -163,7 +164,10 @@ class GameRepository {
             kickoff    = Instant.ofEpochSecond(timestamp.seconds, timestamp.nanoseconds.toLong()),
             leagueSize = leagueSize,
             topBottomCount = topBottomCount,
-            score      = readScore()
+            score      = readScore(),
+            homeStats  = readStats("homeStats"),
+            awayStats  = readStats("visitingStats"),
+            venue      = getString("venue")
         )
     }
 
@@ -173,6 +177,22 @@ class GameRepository {
         val home = getLong("homeScore")?.toInt() ?: return null
         val away = getLong("visitingScore")?.toInt() ?: return null
         return Score(home, away)
+    }
+
+    /** Foto de la tabla de un equipo; null si falta o le falta un número (la ficha la oculta). */
+    private fun DocumentSnapshot.readStats(field: String): TeamStats? {
+        val m = get(field) as? Map<*, *> ?: return null
+        fun int(key: String) = (m[key] as? Number)?.toInt()
+        return TeamStats(
+            points       = int("points") ?: return null,
+            played       = int("played") ?: return null,
+            wins         = int("wins") ?: return null,
+            draws        = int("draws") ?: return null,
+            losses       = int("losses") ?: return null,
+            goalsFor     = int("goalsFor") ?: return null,
+            goalsAgainst = int("goalsAgainst") ?: return null,
+            zone         = m["zone"] as? String
+        )
     }
 
     private fun Map<String, DocumentSnapshot>.entry(teamId: String, pos: Int): TeamEntry {

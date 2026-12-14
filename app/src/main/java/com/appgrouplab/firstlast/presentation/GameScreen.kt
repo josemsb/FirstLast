@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appgrouplab.firstlast.data.GameError
 import com.appgrouplab.firstlast.data.GameRepository.Companion.RESULT_DAYS
+import com.appgrouplab.firstlast.model.Game
 import com.appgrouplab.firstlast.model.MatchOutcome
 import com.appgrouplab.firstlast.model.League
 import kotlinx.coroutines.delay
@@ -78,6 +79,7 @@ fun GameScreen(viewModel: GameViewModel) {
     val favoriteLeagues     by viewModel.favoriteLeagues.collectAsState()
     val allLeagues          by viewModel.allLeagues.collectAsState()
     var showSettings        by rememberSaveable { mutableStateOf(false) }
+    var detailGame          by remember { mutableStateOf<Game?>(null) }
     val headerCollapse      = rememberHeaderCollapseState()
     // Siempre se abre en Próximos: si no hay partidos, ahí se explica por qué
     var tab                 by rememberSaveable { mutableStateOf(ListTab.UPCOMING) }
@@ -136,7 +138,8 @@ fun GameScreen(viewModel: GameViewModel) {
                             )
                             tab == ListTab.UPCOMING -> MatchList(
                                 games          = state.games,
-                                contentPadding = listPadding
+                                contentPadding = listPadding,
+                                onGameClick    = { detailGame = it }
                             )
                             state.results.isEmpty() -> EmptyResultsScreen(
                                 hiddenCount = state.hiddenResults,
@@ -146,7 +149,8 @@ fun GameScreen(viewModel: GameViewModel) {
                                 games          = state.results,
                                 contentPadding = listPadding,
                                 newestFirst    = true,
-                                header         = { ResultsCaption() }
+                                header         = { ResultsCaption() },
+                                onGameClick    = { detailGame = it }
                             )
                         }
                     }
@@ -201,6 +205,7 @@ fun GameScreen(viewModel: GameViewModel) {
                 }
             }
         }
+        detailGame?.let { MatchDetailSheet(game = it, onDismiss = { detailGame = null }) }
         // Encima de la lista (sin quitarla): al volver, la lista sigue donde estaba
         if (showSettings) {
             SettingsScreen(

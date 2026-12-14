@@ -35,7 +35,8 @@ fun MatchList(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     newestFirst: Boolean = false,
-    header: (@Composable () -> Unit)? = null
+    header: (@Composable () -> Unit)? = null,
+    onGameClick: ((Game) -> Unit)? = null
 ) {
     val zone = ZoneId.systemDefault()
     val byDay = remember(games, newestFirst) {
@@ -57,7 +58,7 @@ fun MatchList(
                 DayHeader(day, today)
             }
             items(dayGames, key = { it.id }) { game ->
-                GameCard(game = game)
+                GameCard(game = game, onClick = onGameClick?.let { { it(game) } })
             }
         }
     }
