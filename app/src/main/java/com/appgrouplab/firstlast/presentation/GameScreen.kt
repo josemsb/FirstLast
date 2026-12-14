@@ -41,9 +41,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -81,7 +78,7 @@ fun GameScreen(viewModel: GameViewModel) {
     var showSettings        by remember { mutableStateOf(false) }
     val headerCollapse      = rememberHeaderCollapseState()
     // Siempre se abre en Próximos: si no hay partidos, ahí se explica por qué
-    var tab                 by rememberSaveable { mutableStateOf(Tab.UPCOMING) }
+    var tab                 by rememberSaveable { mutableStateOf(ListTab.UPCOMING) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -113,11 +110,11 @@ fun GameScreen(viewModel: GameViewModel) {
                         selectedLeagueKey = selectedLeague,
                         onSelect          = { viewModel.setLeagueFilter(it) }
                     )
-                    TabSelector(
-                        tab         = tab,
-                        upcoming    = state.games.size,
-                        upsets      = state.results.count { MatchOutcome.of(it) == MatchOutcome.UPSET },
-                        onSelect    = { tab = it }
+                    ListTabSwitcher(
+                        selected = tab,
+                        upcoming = state.games.size,
+                        upsets   = state.results.count { MatchOutcome.of(it) == MatchOutcome.UPSET },
+                        onSelect = { tab = it }
                     )
                     val listPadding = PaddingValues(
                         start  = 16.dp,
@@ -133,11 +130,11 @@ fun GameScreen(viewModel: GameViewModel) {
                         modifier     = Modifier.fillMaxSize()
                     ) {
                         when {
-                            tab == Tab.UPCOMING && state.games.isEmpty() -> EmptyMatchesScreen(
+                            tab == ListTab.UPCOMING && state.games.isEmpty() -> EmptyMatchesScreen(
                                 resultsCount  = state.results.size,
-                                onShowResults = { tab = Tab.RESULTS }
+                                onShowResults = { tab = ListTab.RESULTS }
                             )
-                            tab == Tab.UPCOMING -> MatchList(
+                            tab == ListTab.UPCOMING -> MatchList(
                                 games          = state.games,
                                 contentPadding = listPadding
                             )
@@ -239,38 +236,6 @@ private fun LeagueFilterRow(
                 )
             )
         }
-    }
-}
-
-private enum class Tab { UPCOMING, RESULTS }
-
-/** Próximos | Resultados. Resultados avisa cuántas sorpresas hubo. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TabSelector(tab: Tab, upcoming: Int, upsets: Int, onSelect: (Tab) -> Unit) {
-    val colors = SegmentedButtonDefaults.colors(
-        activeContainerColor = MaterialTheme.colorScheme.primary,
-        activeContentColor   = MaterialTheme.colorScheme.onPrimary
-    )
-    SingleChoiceSegmentedButtonRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-    ) {
-        SegmentedButton(
-            selected = tab == Tab.UPCOMING,
-            onClick  = { onSelect(Tab.UPCOMING) },
-            shape    = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-            colors   = colors,
-            label    = { Text(if (upcoming > 0) "Próximos ($upcoming)" else "Próximos") }
-        )
-        SegmentedButton(
-            selected = tab == Tab.RESULTS,
-            onClick  = { onSelect(Tab.RESULTS) },
-            shape    = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-            colors   = colors,
-            label    = { Text(if (upsets > 0) "Resultados · 😱 $upsets" else "Resultados") }
-        )
     }
 }
 
