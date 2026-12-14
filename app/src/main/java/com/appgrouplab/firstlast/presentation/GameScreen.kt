@@ -78,6 +78,7 @@ fun GameScreen(viewModel: GameViewModel) {
     val favoriteLeagues     by viewModel.favoriteLeagues.collectAsState()
     val allLeagues          by viewModel.allLeagues.collectAsState()
     var showSettings        by remember { mutableStateOf(false) }
+    var showMyLeagues       by rememberSaveable { mutableStateOf(false) }
     val headerCollapse      = rememberHeaderCollapseState()
     // Siempre se abre en Próximos: si no hay partidos, ahí se explica por qué
     var tab                 by rememberSaveable { mutableStateOf(ListTab.UPCOMING) }
@@ -102,7 +103,7 @@ fun GameScreen(viewModel: GameViewModel) {
                     onToggleNotifications = { viewModel.toggleNotifications(it) },
                     leagues               = allLeagues,
                     favoriteLeagues       = favoriteLeagues,
-                    onToggleLeague        = { key, checked -> viewModel.toggleFavoriteLeague(key, checked) },
+                    onOpenMyLeagues       = { showSettings = false; showMyLeagues = true },
                     onDismiss             = { showSettings = false }
                 )
             }
@@ -210,6 +211,16 @@ fun GameScreen(viewModel: GameViewModel) {
                     }
                 }
             }
+        }
+        // Encima de la lista (sin quitarla): al volver, la lista sigue donde estaba
+        if (showMyLeagues) {
+            MyLeaguesScreen(
+                leagues         = allLeagues,
+                favoriteLeagues = favoriteLeagues,
+                onToggleLeague  = { key, checked -> viewModel.toggleFavoriteLeague(key, checked) },
+                onSelectAll     = { viewModel.selectAllLeagues() },
+                onBack          = { showMyLeagues = false }
+            )
         }
     }
 }

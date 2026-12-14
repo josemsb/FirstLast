@@ -1,14 +1,9 @@
 package com.appgrouplab.firstlast.presentation
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.clickable
 import com.appgrouplab.firstlast.model.FavoriteLeagues
 import com.appgrouplab.firstlast.model.League
 import androidx.compose.foundation.layout.Row
@@ -38,7 +33,7 @@ fun SettingsDialog(
     onToggleNotifications: (Boolean) -> Unit,
     leagues: List<League>,
     favoriteLeagues: Set<String>?,
-    onToggleLeague: (key: String, checked: Boolean) -> Unit,
+    onOpenMyLeagues: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -51,7 +46,7 @@ fun SettingsDialog(
             )
         },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column {
                 HorizontalDivider()
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
@@ -90,7 +85,7 @@ fun SettingsDialog(
                     Spacer(modifier = Modifier.height(16.dp))
                     HorizontalDivider()
                     Spacer(modifier = Modifier.height(12.dp))
-                    MyLeaguesSection(leagues, favoriteLeagues, onToggleLeague)
+                    MyLeaguesRow(leagues, favoriteLeagues, onOpenMyLeagues)
                 }
             }
         },
@@ -102,15 +97,17 @@ fun SettingsDialog(
     )
 }
 
-/** "Mis ligas": la lista se abre en ellas y solo de ellas llegan avisos. */
+/** Fila que abre la página "Mis ligas". */
 @Composable
-private fun MyLeaguesSection(
-    leagues: List<League>,
-    favoriteLeagues: Set<String>?,
-    onToggleLeague: (key: String, checked: Boolean) -> Unit
-) {
-    val checkedCount = leagues.count { FavoriteLeagues.contains(favoriteLeagues, it.key) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun MyLeaguesRow(leagues: List<League>, favoriteLeagues: Set<String>?, onClick: () -> Unit) {
+    val count = leagues.count { FavoriteLeagues.contains(favoriteLeagues, it.key) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Icon(
             imageVector = Icons.Default.Star,
             contentDescription = null,
@@ -124,41 +121,15 @@ private fun MyLeaguesSection(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "La app se abre en ellas y solo de ellas te avisamos",
+                text = if (favoriteLeagues == null) "Todas las ligas" else "$count de ${leagues.size} ligas",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-    }
-    Spacer(Modifier.height(4.dp))
-    leagues.forEach { league ->
-        val checked = FavoriteLeagues.contains(favoriteLeagues, league.key)
-        val isLast = checked && checkedCount == 1   // siempre queda al menos una
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .toggleable(
-                    value = checked,
-                    enabled = !isLast,
-                    role = Role.Checkbox,
-                    onValueChange = { onToggleLeague(league.key, it) }
-                )
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TeamLogo(url = league.logoUrl, name = league.name, size = 24.dp)
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = league.name,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f)
-            )
-            Checkbox(
-                checked = checked,
-                onCheckedChange = null,   // lo maneja la fila completa
-                enabled = !isLast,
-                colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary)
-            )
-        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

@@ -103,6 +103,16 @@ class GameViewModel(
         publishGames()
     }
 
+    /** "Marcar todas": vuelve a todas las ligas (y una liga nueva entra sola). */
+    fun selectAllLeagues() {
+        if (_favoriteLeagues.value == null) return
+        notificationPreferences.favoriteLeagues = null
+        _favoriteLeagues.value = null
+        _selectedLeague.value = defaultFilter()
+        if (notificationPreferences.notificationsEnabled) scheduleNotifications()
+        publishGames()
+    }
+
     private fun defaultFilter(): String? = if (_favoriteLeagues.value != null) MY_LEAGUES else null
 
     private fun isFavorite(game: Game) = FavoriteLeagues.contains(_favoriteLeagues.value, game.league.key)
