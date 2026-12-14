@@ -109,11 +109,13 @@ fun GameScreen(viewModel: GameViewModel) {
                         onRefresh    = { viewModel.refresh() },
                         modifier     = Modifier.fillMaxSize()
                     ) {
-                        if (state.games.isEmpty()) {
+                        if (state.games.isEmpty() && state.results.isEmpty()) {
                             EmptyMatchesScreen()
                         } else {
                             MatchList(
                                 games = state.games,
+                                results = state.results,
+                                emptyExtra = { NativeAdCard(modifier = Modifier.padding(vertical = 8.dp)) },
                                 contentPadding = PaddingValues(
                                     start  = 16.dp,
                                     end    = 16.dp,

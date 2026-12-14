@@ -9,7 +9,7 @@ import kotlin.math.ceil
  * redondeado hacia arriba (16 equipos → 4, 18 o 20 → 5, 30 → 8).
  * Una liga puede fijar otro número con el campo `topBottomCount` en Firestore.
  *
- * El agente (scripts/fill_matches.py → top_bottom_count) usa la misma fórmula.
+ * El agente (scripts/actualizar_partidos.py → top_bottom_count) usa la misma fórmula.
  */
 object TopBottomRule {
 
