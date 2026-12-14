@@ -75,7 +75,9 @@ fun GameScreen(viewModel: GameViewModel) {
     val selectedLeague      by viewModel.selectedLeague.collectAsState()
     val isRefreshing        by viewModel.isRefreshing.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
-    var showSettings        by remember { mutableStateOf(false) }
+    val favoriteLeagues     by viewModel.favoriteLeagues.collectAsState()
+    val allLeagues          by viewModel.allLeagues.collectAsState()
+    var showSettings        by rememberSaveable { mutableStateOf(false) }
     val headerCollapse      = rememberHeaderCollapseState()
     // Siempre se abre en Próximos: si no hay partidos, ahí se explica por qué
     var tab                 by rememberSaveable { mutableStateOf(ListTab.UPCOMING) }
@@ -94,22 +96,17 @@ fun GameScreen(viewModel: GameViewModel) {
                 collapseFraction = headerCollapse.fraction,
                 onSettingsClick  = { showSettings = true }
             )
-            if (showSettings) {
-                SettingsDialog(
-                    notificationsEnabled  = notificationsEnabled,
-                    onToggleNotifications = { viewModel.toggleNotifications(it) },
-                    onDismiss             = { showSettings = false }
-                )
-            }
             when (val state = uiState) {
                 is GameUiState.Loading -> LoadingScreen()
 
                 is GameUiState.Success -> {
                     LeagueFilterRow(
                         leagues           = state.leagues,
+                        hasMyLeagues      = state.hasMyLeagues,
                         selectedLeagueKey = selectedLeague,
                         onSelect          = { viewModel.setLeagueFilter(it) }
                     )
+                    val inMyLeagues = selectedLeague == GameViewModel.MY_LEAGUES
                     ListTabSwitcher(
                         selected = tab,
                         upcoming = state.games.size,
@@ -131,14 +128,20 @@ fun GameScreen(viewModel: GameViewModel) {
                     ) {
                         when {
                             tab == ListTab.UPCOMING && state.games.isEmpty() -> EmptyMatchesScreen(
+                                inMyLeagues   = inMyLeagues,
                                 resultsCount  = state.results.size,
-                                onShowResults = { tab = ListTab.RESULTS }
+                                hiddenCount   = state.hiddenUpcoming,
+                                onShowResults = { tab = ListTab.RESULTS },
+                                onShowAll     = { viewModel.setLeagueFilter(null) }
                             )
                             tab == ListTab.UPCOMING -> MatchList(
                                 games          = state.games,
                                 contentPadding = listPadding
                             )
-                            state.results.isEmpty() -> EmptyResultsScreen()
+                            state.results.isEmpty() -> EmptyResultsScreen(
+                                hiddenCount = state.hiddenResults,
+                                onShowAll   = { viewModel.setLeagueFilter(null) }
+                            )
                             else -> MatchList(
                                 games          = state.results,
                                 contentPadding = listPadding,
@@ -198,16 +201,29 @@ fun GameScreen(viewModel: GameViewModel) {
                 }
             }
         }
+        // Encima de la lista (sin quitarla): al volver, la lista sigue donde estaba
+        if (showSettings) {
+            SettingsScreen(
+                notificationsEnabled  = notificationsEnabled,
+                onToggleNotifications = { viewModel.toggleNotifications(it) },
+                leagues         = allLeagues,
+                favoriteLeagues = favoriteLeagues,
+                onToggleLeague  = { key, checked -> viewModel.toggleFavoriteLeague(key, checked) },
+                onSelectAll     = { viewModel.selectAllLeagues() },
+                onBack          = { showSettings = false }
+            )
+        }
     }
 }
 
 @Composable
 private fun LeagueFilterRow(
     leagues: List<League>,
+    hasMyLeagues: Boolean,
     selectedLeagueKey: String?,
     onSelect: (String?) -> Unit
 ) {
-    if (leagues.isEmpty()) return
+    if (leagues.isEmpty() && !hasMyLeagues) return
 
     Row(
         modifier = Modifier
@@ -216,6 +232,17 @@ private fun LeagueFilterRow(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (hasMyLeagues) {
+            FilterChip(
+                selected = selectedLeagueKey == GameViewModel.MY_LEAGUES,
+                onClick  = { onSelect(GameViewModel.MY_LEAGUES) },
+                label    = { Text("⭐ Mis ligas") },
+                colors   = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor     = MaterialTheme.colorScheme.onPrimary
+                )
+            )
+        }
         FilterChip(
             selected = selectedLeagueKey == null,
             onClick  = { onSelect(null) },
@@ -250,7 +277,7 @@ private fun ResultsCaption() {
 }
 
 @Composable
-private fun EmptyResultsScreen() {
+private fun EmptyResultsScreen(hiddenCount: Int, onShowAll: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -274,6 +301,7 @@ private fun EmptyResultsScreen() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+        ShowAllLeaguesButton(hiddenCount, onShowAll)
     }
 }
 
@@ -281,7 +309,13 @@ private fun EmptyResultsScreen() {
 private fun LoadingScreen() = LoadingSkeleton()
 
 @Composable
-private fun EmptyMatchesScreen(resultsCount: Int, onShowResults: () -> Unit) {
+private fun EmptyMatchesScreen(
+    inMyLeagues: Boolean,
+    resultsCount: Int,
+    hiddenCount: Int,
+    onShowResults: () -> Unit,
+    onShowAll: () -> Unit
+) {
     // Desplazable: así funciona "deslizar para refrescar" y el anuncio
     // no aprieta el mensaje en pantallas chicas
     Column(
@@ -298,7 +332,7 @@ private fun EmptyMatchesScreen(resultsCount: Int, onShowResults: () -> Unit) {
         ) {
             Text(text = "😴", fontSize = 56.sp)
             Text(
-                text = "Sin partidos próximos",
+                text = if (inMyLeagues) "Sin partidos en mis ligas" else "Sin partidos próximos",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
@@ -310,6 +344,7 @@ private fun EmptyMatchesScreen(resultsCount: Int, onShowResults: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+            ShowAllLeaguesButton(hiddenCount, onShowAll)
             if (resultsCount > 0) {
                 OutlinedButton(onClick = onShowResults) {
                     Text("Ver resultados recientes ($resultsCount)")
@@ -323,5 +358,17 @@ private fun EmptyMatchesScreen(resultsCount: Int, onShowResults: () -> Unit) {
             )
         }
         NativeAdCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    }
+}
+
+/** Con "Mis ligas" vacío, invita a ver los partidos de las demás ligas. */
+@Composable
+private fun ShowAllLeaguesButton(hiddenCount: Int, onShowAll: () -> Unit) {
+    if (hiddenCount <= 0) return
+    Button(
+        onClick = onShowAll,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+    ) {
+        Text("Ver todas las ligas ($hiddenCount)")
     }
 }

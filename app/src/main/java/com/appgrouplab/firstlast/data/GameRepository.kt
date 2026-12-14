@@ -92,8 +92,13 @@ class GameRepository {
                 }
                 .sortedBy { it.kickoff }
 
+            // Todas las ligas, tengan o no partidos: para elegir "Mis ligas"
+            val allLeagues = tournaments.values
+                .map { League(name = it.getString("name") ?: it.id, key = it.id, logoUrl = it.getString("logoUrl")) }
+                .sortedBy { it.name }
+
             Log.d(TAG, "Partidos cargados: ${games.size} (caché: ${gamesSnap.metadata.isFromCache})")
-            GameState.Success(games)
+            GameState.Success(games, allLeagues)
         }
     } catch (e: FirebaseFirestoreException) {
         Log.e(TAG, "Error de Firestore: ${e.code}", e)
@@ -189,6 +194,6 @@ class GameRepository {
 enum class GameError { NO_CONNECTION, SERVER }
 
 sealed class GameState {
-    data class Success(val games: List<Game>) : GameState()
+    data class Success(val games: List<Game>, val allLeagues: List<League> = emptyList()) : GameState()
     data class Error(val error: GameError) : GameState()
 }

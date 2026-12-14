@@ -7,7 +7,9 @@ import com.appgrouplab.firstlast.data.GameRepository
 import com.appgrouplab.firstlast.data.GameState
 import com.appgrouplab.firstlast.data.NotificationPreferences
 import com.appgrouplab.firstlast.data.NotificationScheduler
+import com.appgrouplab.firstlast.model.FavoriteLeagues
 import com.appgrouplab.firstlast.model.Game
+import com.appgrouplab.firstlast.model.League
 import com.appgrouplab.firstlast.model.TopBottomRule
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -29,10 +31,12 @@ class GameViewModel(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : AndroidViewModel(application) {
 
-    private companion object {
-        const val AD_EVERY_N_REFRESHES = 3
-        const val MIN_SPLASH_MS = 800L
-        const val FIRST_AD_DELAY_MS = 3_000L
+    companion object {
+        /** Valor de [selectedLeague] para el chip "⭐ Mis ligas". */
+        const val MY_LEAGUES = "__mis_ligas__"
+        private const val AD_EVERY_N_REFRESHES = 3
+        private const val MIN_SPLASH_MS = 800L
+        private const val FIRST_AD_DELAY_MS = 3_000L
     }
 
     private val notificationScheduler   = NotificationScheduler(application)
@@ -47,7 +51,17 @@ class GameViewModel(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
-    private val _selectedLeague = MutableStateFlow<String?>(null)
+    private val _favoriteLeagues = MutableStateFlow(notificationPreferences.favoriteLeagues)
+    /** Ligas de "Mis ligas"; null = todas. */
+    val favoriteLeagues: StateFlow<Set<String>?> = _favoriteLeagues.asStateFlow()
+
+    private val _allLeagues = MutableStateFlow<List<League>>(emptyList())
+    /** Todas las ligas, para elegir "Mis ligas" en Ajustes. */
+    val allLeagues: StateFlow<List<League>> = _allLeagues.asStateFlow()
+
+    // null = Todas, MY_LEAGUES = Mis ligas, otro = una liga. Si el usuario eligió
+    // sus ligas, la app se abre en "Mis ligas"
+    private val _selectedLeague = MutableStateFlow(defaultFilter())
     val selectedLeague: StateFlow<String?> = _selectedLeague.asStateFlow()
 
     private val _showAd = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -73,8 +87,38 @@ class GameViewModel(
     fun toggleNotifications(enabled: Boolean) {
         notificationPreferences.notificationsEnabled = enabled
         _notificationsEnabled.value = enabled
-        if (enabled) notificationScheduler.scheduleAll(allGames) else notificationScheduler.cancelAll()
+        if (enabled) scheduleNotifications() else notificationScheduler.cancelAll()
     }
+
+    /** Marca o desmarca una liga de "Mis ligas" (siempre queda al menos una). */
+    fun toggleFavoriteLeague(key: String, checked: Boolean) {
+        val all = _allLeagues.value.map { it.key }.toSet()
+        val updated = FavoriteLeagues.toggle(_favoriteLeagues.value, all, key, checked)
+        if (updated == _favoriteLeagues.value) return
+        notificationPreferences.favoriteLeagues = updated
+        _favoriteLeagues.value = updated
+        // Al elegir ligas se pasa a verlas; si vuelven a ser todas, "Mis ligas" ya no existe
+        _selectedLeague.value = defaultFilter()
+        if (notificationPreferences.notificationsEnabled) scheduleNotifications()
+        publishGames()
+    }
+
+    /** "Marcar todas": vuelve a todas las ligas (y una liga nueva entra sola). */
+    fun selectAllLeagues() {
+        if (_favoriteLeagues.value == null) return
+        notificationPreferences.favoriteLeagues = null
+        _favoriteLeagues.value = null
+        _selectedLeague.value = defaultFilter()
+        if (notificationPreferences.notificationsEnabled) scheduleNotifications()
+        publishGames()
+    }
+
+    private fun defaultFilter(): String? = if (_favoriteLeagues.value != null) MY_LEAGUES else null
+
+    private fun isFavorite(game: Game) = FavoriteLeagues.contains(_favoriteLeagues.value, game.league.key)
+
+    /** Avisos solo de los partidos de "Mis ligas". */
+    private fun scheduleNotifications() = notificationScheduler.scheduleAll(allGames.filter(::isFavorite))
 
     private fun load(isRefresh: Boolean) {
         if (loadJob?.isActive == true) return   // evita cargas simultáneas
@@ -99,9 +143,8 @@ class GameViewModel(
                     // tienen marcador (se registra a la mañana siguiente) no se muestran
                     allGames = valid.filter { it.score == null && !it.kickoff.isBefore(startOfToday) }
                     allResults = valid.filter { it.score != null }.sortedByDescending { it.kickoff }
-                    if (notificationPreferences.notificationsEnabled) {
-                        notificationScheduler.scheduleAll(allGames)
-                    }
+                    if (state.allLeagues.isNotEmpty()) _allLeagues.value = state.allLeagues
+                    if (notificationPreferences.notificationsEnabled) scheduleNotifications()
                     publishGames()
                 }
                 is GameState.Error -> {
@@ -119,11 +162,29 @@ class GameViewModel(
     /** Publica la lista respetando la liga seleccionada. */
     private fun publishGames() {
         val leagues = (allGames + allResults).map { it.league }.distinctBy { it.key }
-        // Si la liga elegida ya no tiene partidos, se vuelve a "Todas"
-        val key = _selectedLeague.value?.takeIf { k -> leagues.any { it.key == k } }
+        // Si la liga elegida ya no tiene partidos (o "Mis ligas" ya no aplica), vuelve al inicial
+        val key = when (val current = _selectedLeague.value) {
+            null       -> null   // "Todas", elegido por el usuario
+            MY_LEAGUES -> MY_LEAGUES.takeIf { _favoriteLeagues.value != null }
+            else       -> current.takeIf { leagues.any { it.key == current } } ?: defaultFilter()
+        }
         _selectedLeague.value = key
-        fun List<Game>.ofLeague() = if (key == null) this else filter { it.league.key == key }
-        _uiState.value = GameUiState.Success(allGames.ofLeague(), allResults.ofLeague(), leagues)
+        fun List<Game>.ofLeague() = when (key) {
+            null       -> this
+            MY_LEAGUES -> filter(::isFavorite)
+            else       -> filter { it.league.key == key }
+        }
+        val games = allGames.ofLeague()
+        val results = allResults.ofLeague()
+        _uiState.value = GameUiState.Success(
+            games   = games,
+            results = results,
+            leagues = leagues,
+            hasMyLeagues = _favoriteLeagues.value != null,
+            // Lo que "Mis ligas" deja fuera, para ofrecer "Ver todas las ligas"
+            hiddenUpcoming = if (key == MY_LEAGUES) allGames.size - games.size else 0,
+            hiddenResults  = if (key == MY_LEAGUES) allResults.size - results.size else 0
+        )
     }
 
     private fun maybeShowAd(isRefresh: Boolean, success: Boolean) {
