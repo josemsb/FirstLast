@@ -11,6 +11,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.async
@@ -29,6 +30,8 @@ class GameRepository {
         private const val WHERE_IN_LIMIT = 30   // máximo de valores por consulta whereIn
         /** Días hacia atrás que se muestran resultados. */
         const val RESULT_DAYS = 3L
+        /** Largo máximo del comentario de un reporte (igual que en las reglas de Firestore). */
+        const val MAX_REPORT_COMMENT = 300
     }
 
     private val db = Firebase.firestore
@@ -84,6 +87,7 @@ class GameRepository {
             }
 
             val games = gamesSnap.documents
+                .filterNot { it.getBoolean("hidden") == true }   // ocultado por el administrador
                 .mapNotNull { doc ->
                     // Un documento mal formado (p. ej. una posición guardada como texto)
                     // se omite; no debe tumbar la carga de todos los partidos
@@ -111,6 +115,21 @@ class GameRepository {
         if (e is kotlinx.coroutines.CancellationException) throw e
         Log.e(TAG, "Error al cargar partidos", e)
         GameState.Error(GameError.SERVER)
+    }
+
+    /**
+     * Reporta un partido como errado. No espera al servidor: sin conexión, Firestore
+     * guarda el reporte y lo envía al reconectar. Un rechazo solo queda en el log.
+     */
+    fun reportGame(gameId: String, comment: String, appVersion: String?) {
+        val data = buildMap<String, Any> {
+            put("gameId", gameId)
+            put("comment", comment.take(MAX_REPORT_COMMENT))
+            put("createdAt", FieldValue.serverTimestamp())
+            appVersion?.let { put("appVersion", it) }
+        }
+        db.collection("report").add(data)
+            .addOnFailureListener { Log.w(TAG, "No se pudo enviar el reporte de $gameId", it) }
     }
 
     private suspend fun fetchTeams(ids: List<String>): Map<String, DocumentSnapshot> = coroutineScope {

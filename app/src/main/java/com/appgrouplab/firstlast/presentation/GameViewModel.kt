@@ -55,6 +55,10 @@ class GameViewModel(
     /** Ligas de "Mis ligas"; null = todas. */
     val favoriteLeagues: StateFlow<Set<String>?> = _favoriteLeagues.asStateFlow()
 
+    private val _reportedGames = MutableStateFlow(notificationPreferences.reportedGames)
+    /** IDs de los partidos que este teléfono ya reportó. */
+    val reportedGames: StateFlow<Set<String>> = _reportedGames.asStateFlow()
+
     private val _allLeagues = MutableStateFlow<List<League>>(emptyList())
     /** Todas las ligas, para elegir "Mis ligas" en Ajustes. */
     val allLeagues: StateFlow<List<League>> = _allLeagues.asStateFlow()
@@ -111,6 +115,19 @@ class GameViewModel(
         _selectedLeague.value = defaultFilter()
         if (notificationPreferences.notificationsEnabled) scheduleNotifications()
         publishGames()
+    }
+
+    /** Reporta el partido como errado (una vez por teléfono); el administrador decide si ocultarlo. */
+    fun reportGame(game: Game, comment: String) {
+        if (game.id in _reportedGames.value) return
+        val app = getApplication<Application>()
+        val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull()
+        repository.reportGame(game.id, comment, version)
+        // Se guardan solo los partidos de los últimos días: los viejos ya no se ven
+        val visible = (allGames + allResults).map { it.id }.toSet()
+        val updated = _reportedGames.value.filter { it in visible }.toSet() + game.id
+        notificationPreferences.reportedGames = updated
+        _reportedGames.value = updated
     }
 
     private fun defaultFilter(): String? = if (_favoriteLeagues.value != null) MY_LEAGUES else null

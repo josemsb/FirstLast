@@ -12,7 +12,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.appgrouplab.firstlast.data.GameRepository
 import com.appgrouplab.firstlast.model.Game
 import com.appgrouplab.firstlast.model.MatchOutcome
 import com.appgrouplab.firstlast.model.TeamEntry
@@ -49,7 +58,14 @@ private val TIME = DateTimeFormatter.ofPattern("HH:mm")
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MatchDetailSheet(game: Game, onDismiss: () -> Unit) {
+fun MatchDetailSheet(
+    game: Game,
+    onDismiss: () -> Unit,
+    /** Si este teléfono ya reportó el partido: se muestra el agradecimiento en vez del enlace. */
+    reported: Boolean = false,
+    /** Envía el reporte "partido errado" con un comentario opcional; null oculta el enlace. */
+    onReport: ((comment: String) -> Unit)? = null
+) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(),
@@ -76,7 +92,82 @@ fun MatchDetailSheet(game: Game, onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (onReport != null) ReportSection(game, reported, onReport)
         }
+    }
+}
+
+/** Enlace "Reportar este partido" con su confirmación; tras enviar, solo un agradecimiento. */
+@Composable
+private fun ReportSection(game: Game, reported: Boolean, onReport: (String) -> Unit) {
+    var showDialog by rememberSaveable(game.id) { mutableStateOf(false) }
+    var sentHere by rememberSaveable(game.id) { mutableStateOf(false) }
+    val sent = reported || sentHere
+
+    HorizontalDivider()
+    if (sent) {
+        Text(
+            text = "✅ ¡Gracias! Revisaremos este partido.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    } else {
+        TextButton(
+            onClick = { showDialog = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "🚩 Reportar este partido como errado",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    if (showDialog) {
+        var comment by rememberSaveable(game.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text("¿Reportar este partido?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "${game.home.name} vs ${game.away.name} · ${game.league.name}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Úsalo si el partido no existe, no corresponde o no es entre primeros y últimos. " +
+                            "Lo revisaremos y, si está errado, dejará de mostrarse.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = comment,
+                        onValueChange = { comment = it.take(GameRepository.MAX_REPORT_COMMENT) },
+                        label = { Text("¿Qué está mal? (opcional)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Las posiciones son las del día en que se publicó el partido.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onReport(comment.trim())
+                    showDialog = false
+                    sentHere = true
+                }) { Text("Enviar", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) { Text("Cancelar") }
+            }
+        )
     }
 }
 

@@ -78,6 +78,7 @@ fun GameScreen(viewModel: GameViewModel) {
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
     val favoriteLeagues     by viewModel.favoriteLeagues.collectAsState()
     val allLeagues          by viewModel.allLeagues.collectAsState()
+    val reportedGames       by viewModel.reportedGames.collectAsState()
     var showSettings        by rememberSaveable { mutableStateOf(false) }
     var detailGame          by remember { mutableStateOf<Game?>(null) }
     val headerCollapse      = rememberHeaderCollapseState()
@@ -205,7 +206,14 @@ fun GameScreen(viewModel: GameViewModel) {
                 }
             }
         }
-        detailGame?.let { MatchDetailSheet(game = it, onDismiss = { detailGame = null }) }
+        detailGame?.let { game ->
+            MatchDetailSheet(
+                game      = game,
+                onDismiss = { detailGame = null },
+                reported  = game.id in reportedGames,
+                onReport  = { comment -> viewModel.reportGame(game, comment) }
+            )
+        }
         // Encima de la lista (sin quitarla): al volver, la lista sigue donde estaba
         if (showSettings) {
             SettingsScreen(

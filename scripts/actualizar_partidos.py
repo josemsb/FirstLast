@@ -274,7 +274,11 @@ def publish_round(db, league_id, league, rnd, team_by_espn, teams, today, now, p
                 doc["visitingStats"] = stats[a]
             if venue:
                 doc["venue"] = venue
-            db.collection("game").document(doc_id(league_id, h, a, ko)).set(doc)
+            ref = db.collection("game").document(doc_id(league_id, h, a, ko))
+            if (ref.get().to_dict() or {}).get("hidden"):
+                log(f"🙈 ya existe y está oculto por el administrador: no se vuelve a publicar ({ref.id})")
+                continue
+            ref.set(doc)
     if not games:
         log(f"— {len(rnd)} partido(s) en la fecha, ninguno de primeros contra últimos")
     return len(games)
