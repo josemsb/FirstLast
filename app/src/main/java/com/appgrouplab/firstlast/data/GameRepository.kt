@@ -22,11 +22,12 @@ import java.time.ZoneId
 
 class GameRepository {
 
-    private companion object {
-        const val TAG = "GameRepository"
-        const val DEFAULT_LEAGUE_SIZE = 20
-        const val WHERE_IN_LIMIT = 30   // máximo de valores por consulta whereIn
-        const val RESULT_DAYS = 3L      // días hacia atrás que se muestran resultados
+    companion object {
+        private const val TAG = "GameRepository"
+        private const val DEFAULT_LEAGUE_SIZE = 20
+        private const val WHERE_IN_LIMIT = 30   // máximo de valores por consulta whereIn
+        /** Días hacia atrás que se muestran resultados. */
+        const val RESULT_DAYS = 3L
     }
 
     private val db = Firebase.firestore
